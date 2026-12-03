@@ -1,6 +1,13 @@
 """Booking context: the booking and its rules. Imports only the standard library."""
 
-from booking.domain.booking.booking import REQUEST_TTL, Booking, BookingStatus, Cancellation
+from booking.domain.booking.booking import (
+    REQUEST_TTL,
+    Booking,
+    BookingStatus,
+    Cancellation,
+    Participant,
+    ParticipantRole,
+)
 from booking.domain.booking.capacity import has_free_capacity
 from booking.domain.booking.errors import (
     BookingError,
@@ -38,6 +45,8 @@ __all__ = [
     "HostNotFoundError",
     "HostUnavailableError",
     "InvalidStayPeriodError",
+    "Participant",
+    "ParticipantRole",
     "PetCardRequiredError",
     "PetNotFoundError",
     "PetSnapshot",

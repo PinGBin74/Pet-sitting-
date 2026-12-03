@@ -11,7 +11,7 @@ class BookingError(Exception):
     """Base class: a booking rule is violated."""
 
 
-# --- Invariants of the aggregate -------------------------------------------------
+# Invariants of the aggregate
 
 
 class InvalidStayPeriodError(BookingError):
@@ -28,7 +28,7 @@ class BookingStateError(BookingError):
         self.action = action
 
 
-# --- Rules of the "create booking" scenario --------------------------------------
+# Rules of the "create booking" scenario
 
 
 class CheckInInPastError(BookingError):
@@ -52,3 +52,15 @@ class HostNotFoundError(BookingError):
 
 class HostUnavailableError(BookingError):
     """Confirmed bookings already fill the host's capacity on some night (AC-05.2). → 409"""
+
+
+class DuplicateParticipant(BookingError):
+    """И-6: participant is already in the booking."""
+
+
+class CapacityExceeded(BookingError):
+    """И-3: participants exceed seat capacity."""
+
+
+class SeatAlreadyBooked(BookingError):
+    """The host is already taken for this period - 409"""

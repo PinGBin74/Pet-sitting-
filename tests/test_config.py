@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from src.booking.config import ConfigurationError, Settings, get_settings
+from booking.config import ConfigurationError, Settings, get_settings
 from tests.conftest import TEST_DATABASE_URL
 
 

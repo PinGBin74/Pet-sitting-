@@ -5,7 +5,11 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from uuid import UUID
 
-from booking.domain.booking.errors import BookingStateError
+from booking.domain.booking.errors import (
+    BookingStateError,
+    CapacityExceeded,
+    DuplicateParticipant,
+)
 from booking.domain.booking.events import (
     BookingCancelled,
     BookingConfirmed,
@@ -26,6 +30,19 @@ class BookingStatus(StrEnum):
     DECLINED = "declined"
     CANCELLED = "cancelled"
     EXPIRED = "expired"
+
+
+class ParticipantRole(StrEnum):
+    ORGANIZER = "organizer"
+    PARTICIPANT = "participant"
+
+
+@dataclass(frozen=True, slots=True)
+class Participant:
+    """An entity inside the Booking aggregate: no identity outside it."""
+
+    user_id: UUID
+    role: ParticipantRole = ParticipantRole.PARTICIPANT
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +77,7 @@ class Booking:
         requested_at: datetime,
         decided_at: datetime | None = None,
         cancellation: Cancellation | None = None,
+        participants: tuple[Participant, ...] = (),
     ) -> None:
         """Restore a booking as stored. A new booking is made by `Booking.request`."""
         self._id = booking_id
@@ -72,6 +90,7 @@ class Booking:
         self._decided_at = decided_at
         self._cancellation = cancellation
         self._events: list[BookingEvent] = []
+        self._participants = participants
 
     @classmethod
     def request(
@@ -105,7 +124,7 @@ class Booking:
         )
         return booking
 
-    # --- Reading ------------------------------------------------------------------
+    # Reading
 
     @property
     def id(self) -> UUID:
@@ -154,7 +173,11 @@ class Booking:
             return BookingStatus.EXPIRED  # AC-13.2: at exactly 48 h it has expired
         return self._status
 
-    # --- Commands -----------------------------------------------------------------
+    @property
+    def participants(self) -> tuple[Participant, ...]:
+        return self._participants
+
+    # Commands
 
     def confirm(self, now: datetime) -> None:
         """Host accepts the request (FR-06). Capacity is checked by the scenario."""
@@ -203,7 +226,28 @@ class Booking:
         if status is not BookingStatus.REQUESTED:  # И-2, AC-13.3
             raise BookingStateError(self._id, status, action)
 
-    # --- Identity -----------------------------------------------------------------
+    def add_participant(self, participant: Participant, capacity: int) -> "Booking":
+        """Invariants И-3 and И-6 from LR 2B, checked by the aggregate itself."""
+        if any(p.user_id == participant.user_id for p in self._participants):
+            raise DuplicateParticipant(f"{participant.user_id} is already in the booking")
+        if len(self._participants) >= capacity:
+            raise CapacityExceeded(f"seat capacity is {capacity}")
+
+        # Создаём новый экземпляр вручную, копируя все поля
+        return Booking(
+            booking_id=self._id,
+            owner_id=self._owner_id,
+            host_id=self._host_id,
+            pet=self._pet,
+            period=self._period,
+            status=self._status,
+            requested_at=self._requested_at,
+            decided_at=self._decided_at,
+            cancellation=self._cancellation,
+            participants=(*self._participants, participant),
+        )
+
+    # Identity
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, Booking) and other._id == self._id

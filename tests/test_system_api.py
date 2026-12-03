@@ -2,7 +2,7 @@
 
 from fastapi.testclient import TestClient
 
-from src.booking.api.middleware import REQUEST_ID_HEADER
+from booking.api.middleware import REQUEST_ID_HEADER
 
 
 def test_health_returns_ok(client: TestClient) -> None:

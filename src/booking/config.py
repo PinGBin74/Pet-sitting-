@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     environment: Environment = "development"
     app_version: str = Field(default="0.0.0-dev", min_length=1)
     database_url: PostgresDsn = Field(repr=False)
+    create_pool_on_startup: bool = True
 
     @field_validator("log_level", "environment", mode="before")
     @classmethod

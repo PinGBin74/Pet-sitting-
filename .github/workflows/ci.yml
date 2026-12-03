@@ -99,6 +99,22 @@ jobs:
 
       - name: Tests
         run: uv run pytest --cov=src/booking --cov-report=term-missing --cov-fail-under=70
+      
+      - name: No string concatenation in SQL
+        run: |
+          if grep -rnE '(f"""|f".*SELECT|\+ *"[^"]*WHERE)' src/booking/adapters/; then
+            echo "::error::Данные в запросы передаются только параметрами"
+            exit 1
+          fi
+          echo "Склейки строк в запросах нет"
+
+      - name: Domain layer still independent of the driver
+        run: |
+          if grep -rn "asyncpg" src/booking/domain src/booking/services; then
+            echo "::error::Драйвер базы не должен проникать в предметную логику"
+            exit 1
+          fi
+          echo "Граница слоёв соблюдена"
 
   image:
     name: Docker image builds
