@@ -5,9 +5,11 @@ from typing import Any
 import pytest
 
 from booking import __main__ as entry
+from booking.config import get_settings
 
 
 def test_main_starts_server_on_port_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    get_settings.cache_clear()
     calls: list[dict[str, Any]] = []
     monkeypatch.setenv("PORT", "9090")
     monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost:5432/test")

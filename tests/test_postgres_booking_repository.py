@@ -1,0 +1,161 @@
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import pytest
+
+from booking.adapters.postgres_booking_repository import PostgresBookingRepository
+from booking.domain.booking import (
+    Booking,
+    Participant,
+    PetSnapshot,
+    Species,
+    StayPeriod,
+)
+
+OWNER_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1")
+HOST_ID = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1")
+PET_ID = UUID("cccccccc-cccc-cccc-cccc-ccccccccccc1")
+PARTICIPANT_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+PET = PetSnapshot(
+    pet_id=PET_ID,
+    species=Species.DOG,
+    breed="Корги",
+    weight_kg=Decimal("11.5"),
+    vaccinated_on=date(2026, 6, 1),
+    notes="Боится пылесоса",
+)
+
+
+def _booking(
+    number: int,
+    start_day: int = 1,
+    nights: int = 3,
+    host_id: UUID = HOST_ID,
+) -> Booking:
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+    starts_at = base + timedelta(days=start_day - 1)
+    ends_at = starts_at + timedelta(days=nights)
+    return Booking.request(
+        booking_id=uuid4(),
+        owner_id=OWNER_ID,
+        host_id=host_id,
+        pet=PET,
+        period=StayPeriod(check_in=starts_at.date(), check_out=ends_at.date()),
+        now=datetime(2026, 11, 1, tzinfo=UTC),
+    )
+
+
+async def test_booking_is_stored_and_read_back(seeded) -> None:
+    repo = PostgresBookingRepository(seeded)
+    booking = _booking(1)
+
+    await repo.add(booking)
+    found = await repo.get(booking.id)
+
+    assert found is not None
+    assert found.id == booking.id
+    assert found.host_id == HOST_ID
+    assert found.period == booking.period
+    assert found.pet == booking.pet
+    assert found.participants == ()
+
+
+async def test_participants_are_stored_and_read(seeded) -> None:
+    repo = PostgresBookingRepository(seeded)
+    participant = Participant(user_id=PARTICIPANT_ID)
+    booking = _booking(1).add_participant(participant, capacity=5)
+
+    await repo.add(booking)
+    found = await repo.get(booking.id)
+
+    assert found is not None
+    assert found.participants == (participant,)
+
+
+async def test_touching_intervals_are_allowed(seeded) -> None:
+    """Полуоткрытый интервал '[)' в базе совпадает с AC-04.3 и TimeRange.overlaps."""
+    repo = PostgresBookingRepository(seeded)
+    b1 = _booking(1, start_day=1, nights=3)
+    b2 = _booking(2, start_day=4, nights=2)
+    await repo.add(b1)
+    await repo.add(b2)
+    assert await repo.get(b1.id) is not None
+    assert await repo.get(b2.id) is not None
+
+
+async def test_cancelled_booking_does_not_block(seeded) -> None:
+    """Ограничение частичное: WHERE status = 'confirmed'."""
+    repo = PostgresBookingRepository(seeded)
+    booking1 = _booking(1, start_day=1, nights=3)
+    await repo.add(booking1)
+    # Отменяем первую бронь
+    await seeded.execute(
+        "UPDATE bookings SET status = 'cancelled', cancel_reason = 'test' WHERE id = $1",
+        booking1.id,
+    )
+
+    # Вторая бронь на те же даты должна пройти
+    booking2 = _booking(2, start_day=2, nights=2)
+    await repo.add(booking2)
+
+    assert await repo.get(booking2.id) is not None
+
+
+async def test_confirmed_periods_returns_only_confirmed(seeded) -> None:
+    repo = PostgresBookingRepository(seeded)
+    b1 = _booking(1, start_day=1, nights=3)
+    b2 = _booking(2, start_day=5, nights=2)
+    await repo.add(b1)
+    await repo.add(b2)
+    # Подтверждаем только первую
+    await seeded.execute("UPDATE bookings SET status = 'confirmed' WHERE id = $1", b1.id)
+
+    overlapping = StayPeriod(check_in=date(2026, 12, 1), check_out=date(2026, 12, 4))
+    periods = await repo.confirmed_periods(HOST_ID, overlapping)
+
+    assert len(periods) == 1
+    assert periods[0] == b1.period
+
+
+@pytest.mark.parametrize(
+    ("start_day", "nights", "conflicts"),
+    [
+        (1, 3, 1),  # same
+        (2, 2, 1),  # inside
+        (0, 2, 1),  # overlaps start
+        (3, 3, 1),  # overlaps end
+        (-1, 10, 1),  # covers
+        (-2, 2, 0),  # touches before
+        (4, 2, 0),  # touches after
+        (5, 1, 0),  # apart
+    ],
+    ids=[
+        "same",
+        "inside",
+        "overlaps-start",
+        "overlaps-end",
+        "covers",
+        "touches-before",
+        "touches-after",
+        "apart",
+    ],
+)
+async def test_overlap_boundaries(seeded, start_day: int, nights: int, conflicts: int) -> None:
+    """Eight cases of interval relation. The table is the point of this test.
+
+    Base booking: 2026-12-01 .. 2026-12-04 (half-open, '[)').
+    The probe interval is built from start_day/nights and is NOT inserted:
+    we only ask which confirmed periods overlap it.
+    """
+    repo = PostgresBookingRepository(seeded)
+    base = _booking(1, start_day=1, nights=3)  # 1-4
+    await repo.add(base)
+    await seeded.execute("UPDATE bookings SET status = 'confirmed' WHERE id = $1", base.id)
+
+    probe = _booking(2, start_day=start_day, nights=nights)
+    found = await repo.confirmed_periods(HOST_ID, probe.period)
+
+    assert len(found) == conflicts, (
+        f"probe {probe.period} vs base {base.period}: expected {conflicts}, got {found}"
+    )

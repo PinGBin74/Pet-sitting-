@@ -18,7 +18,7 @@ from booking.domain.booking import (
     PetCardRequiredError,
     PetNotFoundError,
 )
-from booking.services import CreateBooking, CreateBookingCommand
+from booking.services.create_booking import CreateBooking, CreateBookingCommand
 
 router = APIRouter(prefix="/v1/bookings", tags=["bookings"])
 

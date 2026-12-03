@@ -1,12 +1,10 @@
-"""Notifications written to the log. A real channel replaces it later (C-06)."""
-
 import structlog
 
 from booking.domain.booking import BookingRequested
 
 
 class LoggingNotifier:
-    """Implements `Notifier`. Writes identifiers and dates only, no contacts."""
+    """Implements the Notifier port structurally."""
 
     def __init__(self) -> None:
         self._log = structlog.get_logger(__name__)

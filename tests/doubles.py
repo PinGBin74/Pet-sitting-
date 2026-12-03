@@ -4,14 +4,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from uuid import UUID
 
-from src.booking.domain.booking import (
+from booking.domain.booking import (
     Booking,
     BookingRequested,
     BookingStatus,
     PetSnapshot,
     StayPeriod,
 )
-from src.booking.ports import BookableHost
+from booking.ports import BookableHost
 
 
 @dataclass

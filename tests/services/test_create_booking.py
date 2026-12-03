@@ -26,8 +26,8 @@ from booking.domain.booking import (
     Species,
     StayPeriod,
 )
-from src.booking.ports import BookableHost
-from src.booking.services import CreateBooking, CreateBookingCommand
+from booking.ports import BookableHost
+from booking.services import CreateBooking, CreateBookingCommand
 from tests.doubles import (
     InMemoryBookings,
     InMemoryHosts,

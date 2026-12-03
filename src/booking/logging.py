@@ -15,7 +15,6 @@ from structlog.types import EventDict, Processor, WrappedLogger
 
 REQUIRED_FIELDS = ("timestamp", "level", "event", "request_id")
 
-# Keys whose values must never reach the log (NFR-03, overview.md «Защищённость»).
 SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -62,6 +61,7 @@ def _shared_processors() -> list[Processor]:
 
 def configure_logging(level: str = "info", stream: TextIO | None = None) -> None:
     """Route all logging to one JSON handler. Safe to call more than once."""
+    structlog.reset_defaults()
     formatter = structlog.stdlib.ProcessorFormatter(
         foreign_pre_chain=_shared_processors(),
         processors=[
@@ -92,5 +92,5 @@ def configure_logging(level: str = "info", stream: TextIO | None = None) -> None
         ],
         logger_factory=structlog.stdlib.LoggerFactory(),
         wrapper_class=structlog.stdlib.BoundLogger,
-        cache_logger_on_first_use=True,
+        cache_logger_on_first_use=False,
     )

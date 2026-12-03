@@ -20,8 +20,6 @@ REQUEST_ID_HEADER = "X-Request-ID"
 # cannot inject line breaks or fake JSON fields.
 _SAFE_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
-logger = structlog.get_logger(__name__)
-
 
 def resolve_request_id(incoming: str | None) -> str:
     """Keep a safe incoming identifier; otherwise generate a new one."""
@@ -40,7 +38,6 @@ class RequestIdMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-
         request_id = resolve_request_id(Headers(scope=scope).get(REQUEST_ID_HEADER))
         status_code = 500
         response_started = False
@@ -58,7 +55,9 @@ class RequestIdMiddleware:
             try:
                 await self.app(scope, receive, send_with_request_id)
             except Exception:
-                logger.exception("request.failed", method=scope["method"], path=scope["path"])
+                structlog.get_logger().exception(
+                    "request.failed", method=scope["method"], path=scope["path"]
+                )
                 if response_started:
                     raise
                 # Answer here, not in Starlette's outer error handler: that one
@@ -71,7 +70,7 @@ class RequestIdMiddleware:
                 await response(scope, receive, send)
                 status_code = 500
 
-            logger.info(
+            structlog.get_logger().info(
                 "request.completed",
                 method=scope["method"],
                 path=scope["path"],
