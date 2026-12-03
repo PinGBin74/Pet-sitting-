@@ -136,6 +136,7 @@ jobs:
         run: |
           docker run -d --name probe \
             -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
+            -e CREATE_POOL_ON_STARTUP=false \
             -p 8080:8080 petsitting:ci
           for i in $(seq 1 20); do
             curl -fsS http://localhost:8080/health && break || sleep 1
