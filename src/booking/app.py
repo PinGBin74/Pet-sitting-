@@ -6,8 +6,8 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI
 
-from booking.adapters.db import create_pool
 from booking.api import bookings, system
+from booking.api.dependencies import create_pool
 from booking.api.middleware import RequestIdMiddleware
 from booking.config import Settings, get_settings
 from booking.logging import configure_logging

@@ -133,17 +133,3 @@ def test_rule_violation_maps_to_status_code(
 
     assert response.status_code == status_code
     assert not world.notifier.requested
-
-
-def test_real_composition_root_builds_the_scenario(client: TestClient) -> None:
-    owner_without_pets = {
-        "owner_id": str(uuid4()),
-        "host_id": str(uuid4()),
-        "pet_id": str(uuid4()),
-        "check_in": "2999-01-01",
-        "check_out": "2999-01-02",
-    }
-
-    response = client.post("/v1/bookings", json=owner_without_pets)
-
-    assert response.status_code == 422

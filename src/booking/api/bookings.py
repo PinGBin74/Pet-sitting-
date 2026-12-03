@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
+from booking.services.create_booking import CreateBooking, CreateBookingCommand
 from booking.api.dependencies import get_create_booking
 from booking.domain.booking import (
     Booking,
@@ -18,7 +19,6 @@ from booking.domain.booking import (
     PetCardRequiredError,
     PetNotFoundError,
 )
-from booking.api import CreateBooking, CreateBookingCommand
 
 router = APIRouter(prefix="/v1/bookings", tags=["bookings"])
 

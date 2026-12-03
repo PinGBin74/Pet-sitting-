@@ -8,6 +8,7 @@ Tests replace `get_create_booking` through `app.dependency_overrides`.
 from collections.abc import AsyncIterator
 from typing import Annotated
 
+import asyncpg
 from fastapi import Depends, Request
 
 from booking.adapters.db import UnitOfWork
@@ -18,6 +19,21 @@ from booking.adapters.postgres_pet_catalog import PostgresPetCatalog
 from booking.adapters.system_clock import SystemClock
 from booking.config import Settings, get_settings
 from booking.services.create_booking import CreateBooking
+
+
+async def create_pool(settings: Settings) -> asyncpg.Pool:
+    """Create the connection pool.
+
+    command_timeout is mandatory: a query without a limit can occupy
+    a pooled connection indefinitely, and a few such queries exhaust
+    the pool while liveness checks still pass.
+    """
+    return await asyncpg.create_pool(
+        dsn=str(settings.database_url),
+        min_size=2,
+        max_size=10,
+        command_timeout=5.0,
+    )
 
 
 async def get_unit_of_work(request: Request) -> UnitOfWork:
