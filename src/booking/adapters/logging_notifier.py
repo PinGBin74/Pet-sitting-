@@ -4,15 +4,16 @@ from booking.domain.booking import BookingRequested
 
 
 class LoggingNotifier:
-    """Production implementation of the Notifier port."""
+    """Implements the Notifier port structurally."""
 
     def __init__(self) -> None:
         self._log = structlog.get_logger(__name__)
 
     async def booking_requested(self, event: BookingRequested) -> None:
         self._log.info(
-            "booking_requested",
+            "booking_requested_notified",
             booking_id=str(event.booking_id),
             host_id=str(event.host_id),
-            owner_id=str(event.owner_id),
+            check_in=event.period.check_in.isoformat(),
+            check_out=event.period.check_out.isoformat(),
         )
