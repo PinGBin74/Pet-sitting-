@@ -16,7 +16,7 @@
 | `FR-02` | Проверка хоста модератором | Must | Персона «Модератор», S2 | — | — | — | Записано |
 | `FR-03` | Карточка питомца | Must | Персона «Владелец», S3 | — | — | — | Записано |
 | `FR-04` | Поиск свободных проверенных хостов | Must | Персона «Владелец», S4 | — | — | — | Записано |
-| `FR-05` | Запрос брони | Must | Персона «Владелец», S5 | `ADR-0005` (К-1) | `src/booking/services/create_booking.py`, `src/booking/domain/booking/` | `tests/services/test_create_booking.py` | Записано |
+| `FR-05` | Запрос брони | Must | Персона «Владелец», S5 | `ADR-0005` (К-1) | `src/booking/services/create_booking.py`, `src/booking/domain/booking/`, `src/booking/api/bookings.py` | `tests/services/test_create_booking.py`, `tests/test_bookings_api.py` | Проверено |
 | `FR-06` | Решение хоста по запросу | Must | Персона «Хост», S6 | `ADR-0003`, `ADR-0005` | — | — | Спроектировано |
 | `FR-07` | Фотоотчёт хоста | Must | Персона «Хост», S7 | `ADR-0006` | — | — | Спроектировано |
 | `FR-08` | Просмотр отчётов владельцем | Must | Персона «Владелец», S8 | `ADR-0006` | — | — | Спроектировано |

@@ -36,5 +36,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.dependency_overrides[get_settings] = lambda: settings
     app.add_middleware(RequestIdMiddleware)
     app.include_router(system.router)
+    app.include_router(bookings.router)
 
     return app

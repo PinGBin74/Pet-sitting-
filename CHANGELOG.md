@@ -4,6 +4,19 @@
 
 ## [Не выпущено]
 
+### Добавлено (ЛР 3Б: адаптеры, корень композиции, проверки)
+
+- `src/booking/adapters/`: реализации портов — `InMemoryBookingRepository`, `InMemoryHostDirectory`, `InMemoryPetCatalog`, `SystemClock`, `LoggingNotifier`; заготовка `PostgresBookingRepository` под ЛР 4А (в корне композиции не используется)
+- `src/booking/api/dependencies.py`: корень композиции — единственное место, где выбираются реализации портов
+- `src/booking/api/bookings.py`: `POST /v1/bookings` — разбор тела, вызов сценария, ошибки предметной области → `422` / `404` / `409`; до ЛР 4Б владелец передаётся в теле
+- Этап конвейера `boundaries`: `domain/`, `ports/`, `services/` не импортируют каркас, драйверы, журнал, `adapters/` и `api/`; адаптеры подключаются только в корне композиции
+- Этап конвейера `language`: имена из глоссария есть в коде, классов с именами `*Manager`, `*Data`, `*Helper` и подобными нет
+- Тесты адаптеров и слоя доставки: `tests/adapters/test_in_memory_adapters.py`, `tests/test_bookings_api.py`
+
+### Изменено (ЛР 3Б)
+
+- `docs/domain/ubiquitous-language.md`: колонка «Состояние» — какие имена уже есть в коде, какие появятся позже
+
 ### Добавлено (ЛР 3)
 
 - `src/booking/config.py`: настройки из переменных окружения с проверкой при запуске; неверное значение останавливает сервис с именем переменной, без её значения

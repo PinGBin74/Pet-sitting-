@@ -198,3 +198,80 @@ jobs:
               || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
           done
           exit $failed
+
+  boundaries:
+    name: Layer boundaries (ADR-0003)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Domain, ports and services do not depend on frameworks and drivers
+        run: |
+          if grep -rnE "^\s*(from|import) (fastapi|starlette|pydantic|asyncpg|psycopg|sqlalchemy|httpx|structlog)\b" \
+               src/booking/domain src/booking/ports src/booking/services; then
+            echo "::error::Предметная логика не должна зависеть от каркаса, драйверов и журнала"
+            exit 1
+          fi
+
+      - name: Domain, ports and services do not know about adapters and delivery
+        run: |
+          if grep -rnE "^\s*(from|import) booking\.(adapters|api)\b" \
+               src/booking/domain src/booking/ports src/booking/services; then
+            echo "::error::Внутренние слои не импортируют adapters/ и api/ — реализации выбирает корень композиции"
+            exit 1
+          fi
+
+      - name: Adapters are chosen only in the composition root
+        run: |
+          set -euo pipefail
+          found=$(grep -rlE "^\s*from booking\.adapters" src/booking \
+                    | grep -v '^src/booking/adapters/' \
+                    | grep -v '^src/booking/api/dependencies.py$' || true)
+          if [ -n "$found" ]; then
+            echo "$found"
+            echo "::error::Адаптеры подключаются только в src/booking/api/dependencies.py"
+            exit 1
+          fi
+
+  language:
+    name: Glossary matches the code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Every implemented code name from the glossary exists in the code
+        run: |
+          set -euo pipefail
+          failed=0
+          # Only the first table (terms): column 2 is "name in code" (field 3),
+          # column 5 is "state" (field 6); a non-empty state means "not in code yet".
+          names=$(awk -F'|' '
+            /^\| *Термин *\|/ && !seen { seen = 1; in_table = 1; next }
+            in_table && /^\|[ :-]+\|/  { next }
+            in_table && !/^\|/         { exit }
+            in_table {
+              state = $6; gsub(/[ \t]/, "", state)
+              if (state == "" && match($3, /`[A-Za-z_][A-Za-z0-9_]*`/))
+                print substr($3, RSTART + 1, RLENGTH - 2)
+            }
+          ' docs/domain/ubiquitous-language.md | sort -u)
+          if [ -z "$names" ]; then
+            echo "::error::Из глоссария не прочитано ни одного имени — проверьте формат таблицы"
+            exit 1
+          fi
+          for name in $names; do
+            grep -rqw "$name" src/ || { echo "::error::В коде нет: $name"; failed=1; }
+          done
+          exit $failed
+
+      - name: Names outside the domain language do not appear in the code
+        run: |
+          set -euo pipefail
+          failed=0
+          for word in Manager Data Helper Util Utils Info Processor; do
+            if grep -rnE "class [A-Za-z]*${word}\b" src/; then
+              echo "::error::Имя не из языка предметной области: *${word}"
+              failed=1
+            fi
+          done
+          exit $failed
