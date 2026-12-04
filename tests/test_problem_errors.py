@@ -1,6 +1,7 @@
 """One safe problem format for all failures, including middleware failures."""
 
 import io
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -47,6 +48,7 @@ def test_database_failure_does_not_log_credentials_or_personal_data() -> None:
     stream = io.StringIO()
     app = create_app(engine=engine)
     configure_logging("info", stream)
+    password = uuid4().hex
     try:
         with TestClient(app) as client:
             response = client.post(
@@ -54,13 +56,13 @@ def test_database_failure_does_not_log_credentials_or_personal_data() -> None:
                 json={
                     "email": "private-account@example.org",
                     "display_name": "Private Name",
-                    "password": "private-password",
+                    "password": password,
                 },
             )
         assert response.status_code == 500
         logs = stream.getvalue()
         assert "private-account@example.org" not in logs
-        assert "private-password" not in logs
+        assert password not in logs
         assert "$argon2id$" not in logs
         assert "Private Name" not in logs
     finally:
