@@ -18,6 +18,10 @@ COPY README.md ./
 COPY src/ ./src/
 RUN uv sync --frozen --no-dev
 
+# Миграции: их применяет служба migrate в compose.yaml перед стартом api
+COPY alembic.ini ./
+COPY migrations/ ./migrations/
+
 # Процесс не должен работать от root
 RUN useradd --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /app

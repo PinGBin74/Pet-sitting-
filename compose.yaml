@@ -14,9 +14,24 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       PORT: 8080
     depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Применяет миграции и завершается; api стартует только после успеха.
+  # Тот же образ, что у api: версии кода и схемы не расходятся.
+  migrate:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql://petsitting:petsitting@db:5432/petsitting
+    depends_on:
       db:
         condition: service_healthy
-    restart: unless-stopped
+    restart: "no"
 
   db:
     image: postgres:17-alpine
@@ -32,8 +47,8 @@ services:
       timeout: 3s
       retries: 10
       start_period: 5s
-    ports:
-      - "127.0.0.1:5433:5432"
+    # Порт наружу не публикуется: api и migrate обращаются к базе по внутренней
+    # сети по имени db. Для uv run и alembic с этой машины — compose.db-port.yaml.
 
 volumes:
   pgdata:

@@ -1,0 +1,7 @@
+# Открывает порт базы на этой машине — только для разработки (uv run, alembic, psql).
+# docker compose -f compose.yaml -f compose.db-port.yaml up -d db
+# Порт 5433, а не 5432: 5432 часто занят своим PostgreSQL или запрещён на Windows.
+services:
+  db:
+    ports:
+      - "127.0.0.1:5433:5432"
