@@ -63,7 +63,7 @@ async def test_booking_is_stored_and_read_back(seeded) -> None:
 
 
 async def test_touching_intervals_are_allowed(seeded) -> None:
-    """Полуоткрытый интервал '[)' в базе совпадает с AC-04.3 и TimeRange.overlaps."""
+    """Touching periods (check-out = next check-in) are stored side by side (AC-04.3)."""
     repo = PostgresBookingRepository(seeded)
     b1 = _booking(1, start_day=1, nights=3)
     b2 = _booking(2, start_day=4, nights=2)
