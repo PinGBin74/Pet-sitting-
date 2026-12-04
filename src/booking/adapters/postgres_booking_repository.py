@@ -6,7 +6,7 @@ by the composition root around the whole scenario.
 """
 
 import json
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
@@ -24,11 +24,9 @@ from booking.domain.booking import (
     StayPeriod,
 )
 
-# Release 0.9.1: both pairs of columns are written, the new one is read.
 _INSERT = """
-    INSERT INTO bookings (id, host_id, owner_id, pet_id, starts_at, ends_at,
-                          check_in, check_out, status, pet_snapshot)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    INSERT INTO bookings (id, host_id, owner_id, pet_id, check_in, check_out, status, pet_snapshot)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 """
 
 _FIND_BY_ID = """
@@ -67,8 +65,6 @@ class PostgresBookingRepository:
                 booking.host_id,
                 booking.owner_id,
                 booking.pet.pet_id,
-                _midnight(booking.period.check_in),
-                _midnight(booking.period.check_out),
                 booking.period.check_in,
                 booking.period.check_out,
                 booking.stored_status.value,
@@ -92,10 +88,6 @@ class PostgresBookingRepository:
             overlapping.check_out,
         )
         return [_period(row) for row in rows]
-
-
-def _midnight(day: date) -> datetime:
-    return datetime.combine(day, datetime.min.time(), tzinfo=UTC)
 
 
 def _period(row: asyncpg.Record) -> StayPeriod:
