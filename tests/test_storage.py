@@ -27,7 +27,7 @@ def test_migration_creates_schema_and_is_repeatable(tmp_path: Path) -> None:
     with engine.connect() as connection:
         assert connection.execute(
             text("SELECT version FROM schema_migrations")
-        ).scalars().all() == ["0001", "0002"]
+        ).scalars().all() == ["0001", "0002", "0003"]
     engine.dispose()
 
 

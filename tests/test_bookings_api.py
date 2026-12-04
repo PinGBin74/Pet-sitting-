@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 from booking.app import create_app
 from booking.config import Settings
 from booking.security import create_access_token
-from booking.storage import Base, BookingRow, HostRow, PetRow, UserRow, build_engine
+from booking.storage import Base, BookingRow, HostRow, IdempotencyRow, PetRow, UserRow, build_engine
+from tests.contract_helpers import validate_response
 
 
 @pytest.fixture
@@ -57,6 +58,7 @@ def context() -> Iterator[dict[str, Any]]:
                 species="cat",
                 breed="mixed",
                 weight_kg=4,
+                vaccinated_on=date.today(),
                 notes="gentle",
             )
         )
@@ -106,19 +108,26 @@ def test_legacy_cancellation_keeps_its_actor_and_reason(context: dict[str, Any])
         response.headers["Location"], headers=context["headers"]["owner"]
     )
     assert restored.status_code == 200
-    cancellation = restored.json()["cancellation"]
-    assert cancellation is not None
-    assert cancellation["by"] == context["ids"]["owner"]
-    assert cancellation["reason"] == "Legacy cancellation"
-    assert cancellation["at"] == response.json()["requested_at"]
+    assert restored.json()["status"] == "cancelled"
+    from booking.api.dependencies import restore
+
+    with Session(context["engine"]) as session:
+        row = session.get(BookingRow, response.json()["id"])
+        assert row
+        cancellation = restore(row).cancellation
+        assert cancellation is not None
+        assert str(cancellation.cancelled_by) == context["ids"]["owner"]
+        assert cancellation.reason == "Legacy cancellation"
+        assert cancellation.cancelled_at == row.requested_at
 
 
 def test_valid_request_creates_booking_with_201(context: dict[str, Any]) -> None:
     response = create(context)
     assert response.status_code == 201
+    validate_response(response, "post", "/v1/bookings")
     assert response.json()["status"] == "requested"
     assert response.json()["owner_id"] == context["ids"]["owner"]
-    assert response.json()["pet_id"] == context["ids"]["pet"]
+    assert response.json()["pet"]["pet_id"] == context["ids"]["pet"]
     assert response.json()["check_in"] == context["body"]["check_in"]
     with Session(context["engine"]) as session:
         assert len(session.scalars(select(BookingRow)).all()) == 1
@@ -126,10 +135,12 @@ def test_valid_request_creates_booking_with_201(context: dict[str, Any]) -> None
 
 def test_create_and_replay_are_one_persisted_booking(context: dict[str, Any]) -> None:
     first, repeat = create(context), create(context)
-    assert first.status_code == repeat.status_code == 201
+    assert first.status_code == 201
+    assert repeat.status_code == 200
+    validate_response(repeat, "post", "/v1/bookings")
     assert first.json() == repeat.json()
     assert first.headers["Location"] == f"/v1/bookings/{first.json()['id']}"
-    assert first.json()["contacts"] is None
+    assert first.json()["counterpart_contact"] is None
     with Session(context["engine"]) as session:
         assert len(session.scalars(select(BookingRow)).all()) == 1
 
@@ -178,7 +189,7 @@ def test_missing_pet_card_is_422(context: dict[str, Any]) -> None:
     response = context["client"].post(
         "/v1/bookings",
         json=context["body"],
-        headers=context["headers"]["stranger"] | {"Idempotency-Key": "no-card"},
+        headers=context["headers"]["stranger"] | {"Idempotency-Key": "no-card-1"},
     )
     assert response.status_code == 422
 
@@ -198,7 +209,7 @@ def test_foreign_pet_and_hidden_host(context: dict[str, Any]) -> None:
     response = context["client"].post(
         "/v1/bookings",
         json=context["body"],
-        headers=context["headers"]["stranger"] | {"Idempotency-Key": "foreign"},
+        headers=context["headers"]["stranger"] | {"Idempotency-Key": "foreign-1"},
     )
     assert response.status_code == 404
     with Session(context["engine"]) as session:
@@ -230,7 +241,7 @@ def test_booking_access_list_and_host_decision(context: dict[str, Any]) -> None:
     )
     assert confirmed.status_code == 201
     assert confirmed.json()["status"] == "confirmed"
-    assert confirmed.json()["contacts"]["host"]["email"] == "host_user@example.org"
+    assert confirmed.json()["counterpart_contact"]["email"] == "owner@example.org"
     assert client.get("/v1/bookings?as=host", headers=headers["host_user"]).json()["items"]
     assert client.get("/v1/bookings?as=owner", headers=headers["stranger"]).json()["items"] == []
     assert client.get("/v1/bookings?limit=101", headers=headers["owner"]).status_code == 422
@@ -323,3 +334,137 @@ def test_day_of_arrival_cannot_cancel(context: dict[str, Any]) -> None:
         response.headers["Location"] + "/cancellation", json={}, headers=context["headers"]["owner"]
     )
     assert cancelled.status_code == 409
+
+
+@pytest.mark.parametrize("key", ["a" * 7, "a" * 129])
+def test_idempotency_key_length_follows_contract(context: dict[str, Any], key: str) -> None:
+    assert create(context, key).status_code == 422
+
+
+def test_contract_booking_fields_and_counterpart_are_returned(context: dict[str, Any]) -> None:
+    response = create(context)
+    assert response.status_code == 201
+    body = response.json()
+    assert "counterpart_contact" in body
+    assert body["counterpart_contact"] is None
+    assert isinstance(body["pet"]["weight_kg"], int | float)
+    assert body["pet"]["vaccinated_on"] == str(date.today())
+    location = response.headers["Location"]
+    confirmed = context["client"].post(
+        location + "/decision",
+        json={"result": "confirmed"},
+        headers=context["headers"]["host_user"],
+    )
+    assert confirmed.status_code == 201
+    validate_response(confirmed, "post", "/v1/bookings/{booking_id}/decision")
+    assert confirmed.json()["counterpart_contact"]["email"] == "owner@example.org"
+    fetched = context["client"].get(location, headers=context["headers"]["owner"])
+    validate_response(fetched, "get", "/v1/bookings/{booking_id}")
+    assert fetched.json()["counterpart_contact"]["email"] == "host_user@example.org"
+
+
+def test_cancellation_body_is_optional_but_reason_has_contract_limits(
+    context: dict[str, Any],
+) -> None:
+    response = create(context)
+    path = response.headers["Location"] + "/cancellation"
+    client, headers = context["client"], context["headers"]["owner"]
+    assert client.post(path, headers=headers, json={"reason": "x" * 1001}).status_code == 422
+    assert client.post(path, headers=headers, json={"reason": None}).status_code == 422
+    assert client.post(path, headers=headers).status_code == 201
+
+
+def test_booking_pages_require_view_and_use_cursor_contract(context: dict[str, Any]) -> None:
+    client, headers = context["client"], context["headers"]["owner"]
+    assert client.get("/v1/bookings", headers=headers).status_code == 422
+    first = create(context, "earlier-booking")
+    second = create(context, "later-booking", check_in=str(date.today() + timedelta(days=3)))
+    response = client.get("/v1/bookings?as=owner&limit=1", headers=headers)
+    assert response.status_code == 200
+    validate_response(response, "get", "/v1/bookings")
+    assert response.json()["items"][0]["id"] == second.json()["id"]
+    cursor = response.json()["next_cursor"]
+    assert cursor
+    next_page = client.get(
+        "/v1/bookings", params={"as": "owner", "limit": 1, "cursor": cursor}, headers=headers
+    )
+    assert next_page.json()["items"][0]["id"] == first.json()["id"]
+    assert next_page.json()["next_cursor"] is None
+    assert client.get("/v1/bookings?as=owner&cursor=invalid", headers=headers).status_code == 422
+
+
+def test_booking_status_filter_includes_computed_expiry(context: dict[str, Any]) -> None:
+    response = create(context)
+    with Session(context["engine"]) as session:
+        booking = session.get(BookingRow, response.json()["id"])
+        assert booking
+        booking.requested_at = datetime.now(UTC) - timedelta(hours=49)
+        session.commit()
+    client, headers = context["client"], context["headers"]["owner"]
+    expired = client.get("/v1/bookings?as=owner&status=expired", headers=headers)
+    assert expired.status_code == 200
+    assert [row["id"] for row in expired.json()["items"]] == [response.json()["id"]]
+    assert (
+        client.get("/v1/bookings?as=owner&status=requested", headers=headers).json()["items"] == []
+    )
+    assert client.get("/v1/bookings?as=owner&status=unknown", headers=headers).status_code == 422
+
+
+def test_idempotency_key_expires_after_twenty_four_hours(context: dict[str, Any]) -> None:
+    original = create(context)
+    assert original.status_code == 201
+    with Session(context["engine"]) as session:
+        key = session.get(IdempotencyRow, (context["ids"]["owner"], "booking-1"))
+        assert key
+        key.created_at = datetime.now(UTC) - timedelta(hours=24)
+        session.commit()
+    replacement = create(context, check_out=str(date.today() + timedelta(days=6)))
+    assert replacement.status_code == 201
+    assert replacement.json()["id"] != original.json()["id"]
+    assert create(context, check_out=str(date.today() + timedelta(days=6))).status_code == 200
+
+
+def test_legacy_card_needs_a_vaccination_date_before_new_booking(context: dict[str, Any]) -> None:
+    with Session(context["engine"]) as session:
+        pet = session.get(PetRow, context["ids"]["pet"])
+        assert pet
+        pet.vaccinated_on = None
+        session.commit()
+    response = create(context)
+    assert response.status_code == 422
+    validate_response(response, "post", "/v1/bookings")
+    with Session(context["engine"]) as session:
+        assert not session.scalars(select(BookingRow)).all()
+
+
+def test_legacy_cached_response_is_normalized_without_creating_a_duplicate(
+    context: dict[str, Any],
+) -> None:
+    original = create(context)
+    with Session(context["engine"]) as session:
+        key = session.get(IdempotencyRow, (context["ids"]["owner"], "booking-1"))
+        assert key
+        legacy = dict(key.response)
+        legacy.pop("counterpart_contact")
+        legacy["contacts"] = {
+            "owner": {"display_name": "Owner", "email": "owner@example.org"},
+            "host": {"display_name": "Host", "email": "host_user@example.org"},
+        }
+        legacy["pet"] = dict(legacy["pet"]) | {"weight_kg": "4.000"}
+        key.response = legacy
+        session.commit()
+    response = create(context)
+    assert response.status_code == 200
+    validate_response(response, "post", "/v1/bookings")
+    assert response.json()["id"] == original.json()["id"]
+    assert response.json()["counterpart_contact"] is None
+    assert "contacts" not in response.json()
+    with Session(context["engine"]) as session:
+        assert len(session.scalars(select(BookingRow)).all()) == 1
+
+
+@pytest.mark.parametrize("value", [4070908800, "4070908800", "2099-01-01T00:00:00Z"])
+def test_booking_dates_are_iso_date_strings(context: dict[str, Any], value: Any) -> None:
+    response = create(context, check_in=value, check_out="2099-01-03")
+    assert response.status_code == 422
+    validate_response(response, "post", "/v1/bookings")

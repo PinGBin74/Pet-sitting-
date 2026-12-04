@@ -2,10 +2,13 @@
 
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from http.cookies import SimpleCookie
+from pathlib import Path
 from uuid import uuid4
 
 import jwt
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -22,6 +25,9 @@ from booking.storage import Base, RefreshTokenRow, UserRow, build_engine
 
 SECRET = "test signing key of at least thirty-two characters"
 PASSWORD = "eight123"
+CONTRACT = yaml.safe_load(
+    (Path(__file__).resolve().parent.parent / "docs/api/openapi.yaml").read_text()
+)
 
 
 @pytest.fixture
@@ -152,7 +158,7 @@ def test_refresh_rotation_replay_and_logout(auth_client: TestClient) -> None:
 
 
 def test_token_issue_rate_limit_survives_new_client(auth_client: TestClient) -> None:
-    for _ in range(10):
+    for _ in range(5):
         response = auth_client.post(
             "/v1/auth/token", json={"email": "none@example.com", "password": "wrong"}
         )
@@ -166,6 +172,58 @@ def test_token_issue_rate_limit_survives_new_client(auth_client: TestClient) -> 
     )
     assert response.status_code == 429
     assert int(response.headers["retry-after"]) > 0
+
+
+@pytest.mark.parametrize("field", ["password", "display_name"])
+def test_registration_rejects_contract_maximum_plus_one(
+    auth_client: TestClient, field: str
+) -> None:
+    maximum = CONTRACT["components"]["schemas"]["UserCreate"]["properties"][field]["maxLength"]
+    body = {"email": "boundary@example.com", "display_name": "Boundary", "password": PASSWORD}
+    response = auth_client.post("/v1/users", json=body | {field: "x" * (maximum + 1)})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("field", ["password", "display_name"])
+def test_registration_accepts_contract_maximum(auth_client: TestClient, field: str) -> None:
+    maximum = CONTRACT["components"]["schemas"]["UserCreate"]["properties"][field]["maxLength"]
+    body = {"email": "boundary@example.com", "display_name": "Boundary", "password": PASSWORD}
+    response = auth_client.post("/v1/users", json=body | {field: "x" * maximum})
+    assert response.status_code == 201
+
+
+@pytest.mark.parametrize("password", ["", "x" * 1025])
+def test_credentials_schema_allows_any_password_string(
+    auth_client: TestClient, password: str
+) -> None:
+    register(auth_client)
+    response = auth_client.post(
+        "/v1/auth/token", json={"email": "owner@example.com", "password": password}
+    )
+    assert response.status_code == 401  # valid request; credentials do not match
+
+
+def test_refresh_cookie_path_matches_contract_for_issue_rotation_and_logout(
+    auth_client: TestClient,
+) -> None:
+    register(auth_client)
+    expected = SimpleCookie(CONTRACT["components"]["headers"]["RefreshCookie"]["example"])
+    expected_path = expected["refresh_token"]["path"]
+    issued = auth_client.post(
+        "/v1/auth/token", json={"email": "owner@example.com", "password": PASSWORD}
+    )
+    assert issued.status_code == 200
+    assert SimpleCookie(issued.headers["set-cookie"])["refresh_token"]["path"] == expected_path
+    rotated = auth_client.post("/v1/auth/refresh")
+    assert rotated.status_code == 200
+    assert SimpleCookie(rotated.headers["set-cookie"])["refresh_token"]["path"] == expected_path
+    logout = auth_client.post(
+        "/v1/auth/logout", headers={"Authorization": f"Bearer {rotated.json()['access_token']}"}
+    )
+    assert logout.status_code == 204
+    cookie = SimpleCookie(logout.headers["set-cookie"])["refresh_token"]
+    assert cookie["path"] == expected_path
+    assert cookie["max-age"] == "0"
 
 
 def test_password_never_stored_in_plaintext(auth_client: TestClient) -> None:

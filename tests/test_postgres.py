@@ -9,9 +9,12 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
@@ -25,6 +28,15 @@ from booking.storage import (
     UserRow,
     build_engine,
 )
+
+
+def migration_head() -> str:
+    root = Path(__file__).resolve().parent.parent
+    config = Config(str(root / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "migrations"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    assert head is not None
+    return head
 
 
 @pytest.fixture
@@ -74,7 +86,7 @@ def test_postgres_migrations_serialize_and_are_repeatable(postgres_engine: Engin
     with postgres_engine.connect() as connection:
         assert connection.execute(
             text("SELECT version_num FROM alembic_version")
-        ).scalars().all() == ["ab20e4169c73"]
+        ).scalars().all() == [migration_head()]
 
 
 def test_postgres_migrations_do_not_reuse_a_fallback_schemas_version(
@@ -105,7 +117,7 @@ def test_postgres_migrations_do_not_reuse_a_fallback_schemas_version(
                 connection.scalar(
                     text(f'SELECT version_num FROM "{target_schema}".alembic_version')
                 )
-                == "ab20e4169c73"
+                == migration_head()
             )
     finally:
         target.dispose()
@@ -282,6 +294,7 @@ def _booking_setup(engine: Engine) -> tuple[object, dict[str, str], dict[str, st
                 species="cat",
                 breed="Mixed",
                 weight_kg=Decimal("4.5"),
+                vaccinated_on=date.today(),
                 notes="quiet",
             )
         )
@@ -324,7 +337,7 @@ def test_postgres_concurrent_booking_retries_create_one_booking(postgres_engine:
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = list(executor.map(create, range(2)))
-    assert [status for status, _ in results] == [201, 201], results
+    assert sorted(status for status, _ in results) == [200, 201], results
     assert results[0][1] == results[1][1]
     with Session(postgres_engine) as session:
         assert session.scalar(select(func.count()).select_from(BookingRow)) == 1
@@ -340,7 +353,7 @@ def test_postgres_concurrent_confirmations_respect_host_capacity(postgres_engine
     app, headers, body = _booking_setup(postgres_engine)
     with TestClient(app) as client:
         booking_ids = []
-        for key in ("first", "second"):
+        for key in ("first-key", "second-key"):
             response = client.post(
                 "/v1/bookings",
                 headers={"Authorization": headers["owner"], "Idempotency-Key": key},

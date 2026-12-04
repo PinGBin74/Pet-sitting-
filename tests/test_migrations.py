@@ -3,6 +3,11 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import inspect
+
+from booking.storage import build_engine
 
 
 def _config(database_url: str) -> Config:
@@ -19,13 +24,36 @@ def _config(database_url: str) -> Config:
 
 def test_upgrade_downgrade_upgrade(postgres_container) -> None:
     """The cycle is repeated three times: some errors appear only on the second run."""
-    config = _config(postgres_container.get_connection_url())
+    url = postgres_container.get_connection_url()
+    config = _config(url)
+    head = ScriptDirectory.from_config(config).get_current_head()
+    expected_tables = {"users", "hosts", "pets", "bookings", "refresh_tokens", "idempotency_keys"}
+    engine = build_engine(url)
 
-    for _ in range(3):
+    def assert_committed(upgraded: bool) -> None:
+        # A separate connection must see the DDL and revision after the command
+        # returns. Running upgrade/downgrade without errors alone misses rollback.
+        with engine.connect() as connection:
+            tables = set(inspect(connection).get_table_names())
+            revision = MigrationContext.configure(connection).get_current_revision()
+        if upgraded:
+            assert expected_tables <= tables
+            assert revision == head
+        else:
+            assert expected_tables.isdisjoint(tables)
+            assert revision is None
+
+    try:
+        for _ in range(3):
+            command.upgrade(config, "head")
+            assert_committed(upgraded=True)
+            command.downgrade(config, "base")
+            assert_committed(upgraded=False)
+
         command.upgrade(config, "head")
-        command.downgrade(config, "base")
-
-    command.upgrade(config, "head")
+        assert_committed(upgraded=True)
+    finally:
+        engine.dispose()
 
 
 def test_every_migration_has_a_downgrade() -> None:
