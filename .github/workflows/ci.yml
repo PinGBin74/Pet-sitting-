@@ -77,6 +77,22 @@ jobs:
   backend:
     name: Backend checks
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: petsitting_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d petsitting_test"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      PETSITTING_TEST_DATABASE_URL: postgresql://postgres:ci-only@localhost:5432/petsitting_test
     steps:
       - uses: actions/checkout@v4
 
