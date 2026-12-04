@@ -1,0 +1,1518 @@
+openapi: 3.1.0
+info:
+  title: Передержка рядом — API
+  version: 0.10.0
+  description: |
+    Сервис передержки питомцев у частных хостов: профили хостов, проверка
+    модератором, карточки питомцев, брони, фотоотчёты и отзывы.
+
+    Перечень операций и коды ответов составлены заранее — `docs/api/resources.md`.
+    Описание написано до кода: обработчики сверяются с ним тестами контракта.
+
+    **Ошибки** — в формате RFC 9457 (`application/problem+json`). В каждой ошибке
+    есть `request_id`; то же значение приходит в заголовке `X-Request-ID` и
+    записано в журнал — по нему ошибку находят в логах.
+
+    **Чужое не видно.** Запрос к чужой брони, чужому питомцу или непроверенному
+    хосту отвечает `404`, а не `403`: ответ не подтверждает, что объект есть (NFR-02).
+
+    **Неизвестные значения перечислений.** Новые значения могут появиться без
+    смены версии API. Клиент показывает неизвестное значение как есть и не падает.
+  contact:
+    name: Команда «Передержка рядом»
+    url: https://github.com/PinGBin74/Pet-sitting-
+servers:
+  - url: http://localhost:8080
+    description: Локальный запуск через Docker Compose
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: auth
+    description: Регистрация, вход, продление и выход (NFR-02)
+  - name: hosts
+    description: Профили хостов, поиск и отзывы (FR-01, FR-04, FR-10)
+  - name: moderation
+    description: Проверка хостов модератором (FR-02, FR-12)
+  - name: pets
+    description: Карточки питомцев (FR-03)
+  - name: bookings
+    description: Брони, решения, отмена, отчёты и отзывы (FR-05 — FR-10, FR-13)
+  - name: photos
+    description: Файлы фотографий (NFR-06, ADR-0006)
+
+paths:
+  # auth
+  /v1/users:
+    post:
+      tags: [auth]
+      operationId: registerUser
+      summary: Зарегистрироваться
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserCreate' }
+            example:
+              email: anna@example.com
+              password: correct-horse-42
+              display_name: Анна
+      responses:
+        '201':
+          description: Учётная запись создана
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+              example:
+                id: 00000000-0000-0000-0000-0000000000a1
+                email: anna@example.com
+                display_name: Анна
+                role: user
+        '409':
+          description: Адрес уже занят
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://petsitting.example/problems/email-taken
+                title: Адрес уже занят
+                status: 409
+                request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/auth/token:
+    post:
+      tags: [auth]
+      operationId: issueToken
+      summary: Войти — получить маркер доступа
+      description: |
+        Возвращает маркер доступа (15 минут) в теле и обновляющий маркер в
+        cookie `refresh_token` (`HttpOnly`, `Secure`, `SameSite=Strict`, путь
+        `/v1/auth`). Не больше 5 попыток в минуту с одного адреса.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credentials' }
+            example:
+              email: anna@example.com
+              password: correct-horse-42
+      responses:
+        '200':
+          description: Вход выполнен
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/RefreshCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessToken' }
+              example:
+                access_token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIuLi4ifQ.c2lnbg
+                token_type: bearer
+                expires_in: 900
+        '401':
+          description: Неверный адрес или пароль — какой именно, не сообщается
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://petsitting.example/problems/invalid-credentials
+                title: Неверный адрес или пароль
+                status: 401
+                request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshToken
+      summary: Продлить вход
+      description: |
+        Обновляющий маркер берётся из cookie `refresh_token`. Маркер одноразовый:
+        в ответ приходит новая пара, старый обновляющий маркер отзывается.
+      security: []
+      parameters:
+        - name: refresh_token
+          in: cookie
+          required: true
+          schema: { type: string }
+          example: 4c1d1f0e9b2a47e3a6b5d8c7e0f1a2b3
+      responses:
+        '200':
+          description: Новая пара маркеров
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/RefreshCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessToken' }
+              example:
+                access_token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIuLi4ifQ.c2lnbg
+                token_type: bearer
+                expires_in: 900
+        '401':
+          description: Обновляющего маркера нет, он истёк или отозван
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://petsitting.example/problems/invalid-refresh-token
+                title: Нужно войти заново
+                status: 401
+                request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Выйти — отозвать обновляющий маркер
+      description: |
+        Маркер доступа не отзывается и действует до конца своих 15 минут
+        (ADR-0004); отзывается обновляющий, и cookie стирается.
+      responses:
+        '204':
+          description: Выход выполнен
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # hosts
+  /v1/hosts:
+    post:
+      tags: [hosts]
+      operationId: createHostProfile
+      summary: Создать профиль хоста (FR-01)
+      description: Профиль создаётся в состоянии `pending` и в поиске не виден, пока модератор его не одобрит.
+      x-planned: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostCreate' }
+            example:
+              district: Центральный
+              price_per_night: 800
+              capacity: 2
+              about: Частный дом с огороженным двором, кошек и собак не держу.
+      responses:
+        '201':
+          description: Профиль создан, ждёт проверки
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostOwnView' }
+              example:
+                id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+                district: Центральный
+                price_per_night: 800
+                capacity: 2
+                about: Частный дом с огороженным двором, кошек и собак не держу.
+                photo_ids: []
+                status: pending
+                rejection_reason: null
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: Профиль хоста у пользователя уже есть
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://petsitting.example/problems/host-profile-exists
+                title: Профиль хоста уже есть
+                status: 409
+                request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    get:
+      tags: [hosts]
+      operationId: searchHosts
+      summary: Найти свободных проверенных хостов (FR-04)
+      description: |
+        Открыто без входа. Отдаются только одобренные хосты, у которых на весь
+        период есть свободное место. Контактов и адреса в ответе нет (NFR-02).
+        Время ответа — NFR-01.
+      security: []
+      x-planned: true
+      parameters:
+        - name: district
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+          example: Центральный
+        - $ref: '#/components/parameters/CheckIn'
+        - $ref: '#/components/parameters/CheckOut'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Найденные хосты; пустой список — тоже ответ
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/HostPublic' }
+                  next_cursor: { $ref: '#/components/schemas/NextCursor' }
+              example:
+                items:
+                  - id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+                    district: Центральный
+                    price_per_night: 800
+                    capacity: 2
+                    about: Частный дом с огороженным двором, кошек и собак не держу.
+                    photo_ids: [9d2f6c1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f]
+                    rating: 4.8
+                    reviews_count: 12
+                next_cursor: null
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/hosts/{host_id}:
+    parameters:
+      - $ref: '#/components/parameters/HostId'
+    get:
+      tags: [hosts]
+      operationId: getHost
+      summary: Публичный профиль хоста (FR-04, FR-12)
+      description: |
+        Открыто без входа, но только для одобренных хостов. Хост со своим
+        маркером видит свой профиль в любом состоянии, с причиной отказа (FR-12).
+      security:
+        - {}
+        - bearerAuth: []
+      x-planned: true
+      responses:
+        '200':
+          description: Профиль хоста
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/HostPublic'
+                  - $ref: '#/components/schemas/HostOwnView'
+              examples:
+                public:
+                  summary: Владелец смотрит проверенного хоста
+                  value:
+                    id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+                    district: Центральный
+                    price_per_night: 800
+                    capacity: 2
+                    about: Частный дом с огороженным двором, кошек и собак не держу.
+                    photo_ids: [9d2f6c1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f]
+                    rating: 4.8
+                    reviews_count: 12
+                own_rejected:
+                  summary: Хост смотрит свой отклонённый профиль
+                  value:
+                    id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+                    district: Центральный
+                    price_per_night: 800
+                    capacity: 2
+                    about: Частный дом с огороженным двором, кошек и собак не держу.
+                    photo_ids: []
+                    status: rejected
+                    rejection_reason: Нет ни одной фотографии места, где будет жить питомец.
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/hosts/{host_id}/photos:
+    parameters:
+      - $ref: '#/components/parameters/HostId'
+    post:
+      tags: [hosts]
+      operationId: uploadHostPhoto
+      summary: Добавить фото в профиль (FR-01, NFR-06)
+      x-planned: true
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/PhotoUpload' }
+            encoding:
+              file:
+                contentType: image/jpeg, image/png
+      responses:
+        '201':
+          description: Фото сохранено
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Photo' }
+              example:
+                id: 9d2f6c1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f
+                content_type: image/jpeg
+                size_bytes: 3145728
+                uploaded_at: '2026-12-04T09:15:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+
+  /v1/hosts/{host_id}/reviews:
+    parameters:
+      - $ref: '#/components/parameters/HostId'
+    get:
+      tags: [hosts]
+      operationId: listHostReviews
+      summary: Отзывы о хосте (FR-10)
+      security: []
+      x-planned: true
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Отзывы, новые сверху
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Review' }
+                  next_cursor: { $ref: '#/components/schemas/NextCursor' }
+              example:
+                items:
+                  - id: 5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9
+                    booking_id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                    rating: 5
+                    text: Кот вернулся довольный, отчёты приходили каждый день.
+                    created_at: '2026-11-20T18:00:00Z'
+                next_cursor: null
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # moderation
+  /v1/host-verifications:
+    get:
+      tags: [moderation]
+      operationId: listHostVerifications
+      summary: Очередь заявок хостов (FR-02)
+      description: Только для роли `moderator`; остальным — `403`.
+      x-planned: true
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending]
+            default: pending
+          example: pending
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Заявки, старые сверху — в порядке очереди
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/HostVerification' }
+                  next_cursor: { $ref: '#/components/schemas/NextCursor' }
+              example:
+                items:
+                  - id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+                    host:
+                      id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+                      district: Центральный
+                      price_per_night: 800
+                      capacity: 2
+                      about: Частный дом с огороженным двором, кошек и собак не держу.
+                      photo_ids: [9d2f6c1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f]
+                      status: pending
+                      rejection_reason: null
+                    submitted_at: '2026-12-03T10:00:00Z'
+                next_cursor: null
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/host-verifications/{host_id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/HostId'
+    post:
+      tags: [moderation]
+      operationId: decideHostVerification
+      summary: Одобрить или отклонить хоста (FR-02)
+      x-planned: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerificationDecisionCreate' }
+            examples:
+              approve:
+                value: { result: approved }
+              reject:
+                value:
+                  result: rejected
+                  reason: Нет ни одной фотографии места, где будет жить питомец.
+      responses:
+        '201':
+          description: Решение принято
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationDecision' }
+              example:
+                host_id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+                result: approved
+                reason: null
+                decided_at: '2026-12-04T09:30:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Решение по заявке уже принято
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://petsitting.example/problems/already-decided
+                title: Решение уже принято
+                status: 409
+                request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  # pets
+  /v1/pets:
+    post:
+      tags: [pets]
+      operationId: createPet
+      summary: Завести карточку питомца (FR-03)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PetCreate' }
+            example:
+              species: cat
+              breed: Сибирская
+              weight_kg: 4.2
+              vaccinated_on: '2026-05-14'
+              notes: Боится пылесоса, ест только сухой корм.
+      responses:
+        '201':
+          description: Карточка создана
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pet' }
+              example:
+                id: cccccccc-cccc-cccc-cccc-ccccccccccc1
+                species: cat
+                breed: Сибирская
+                weight_kg: 4.2
+                vaccinated_on: '2026-05-14'
+                notes: Боится пылесоса, ест только сухой корм.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    get:
+      tags: [pets]
+      operationId: listPets
+      summary: Мои питомцы (FR-03)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Карточки питомцев текущего пользователя
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Pet' }
+                  next_cursor: { $ref: '#/components/schemas/NextCursor' }
+              example:
+                items:
+                  - id: cccccccc-cccc-cccc-cccc-ccccccccccc1
+                    species: cat
+                    breed: Сибирская
+                    weight_kg: 4.2
+                    vaccinated_on: '2026-05-14'
+                    notes: Боится пылесоса, ест только сухой корм.
+                next_cursor: null
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # bookings
+  /v1/bookings:
+    post:
+      tags: [bookings]
+      operationId: createBooking
+      summary: Запросить бронь (FR-05)
+      description: |
+        Владелец — из маркера, в теле его нет. Снимок питомца берётся из
+        карточки в момент запроса и дальше не меняется (И-4). Запрос без ответа
+        хоста истекает через 48 часов (FR-13). Не больше 30 запросов в минуту.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingCreate' }
+            example:
+              host_id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+              pet_id: cccccccc-cccc-cccc-cccc-ccccccccccc1
+              check_in: '2026-12-20'
+              check_out: '2026-12-27'
+      responses:
+        '201':
+          description: Запрос отправлен хосту
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                bookingRequested:
+                  $ref: '#/components/examples/BookingRequested'
+        '200':
+          description: Повтор с тем же `Idempotency-Key` — исходная бронь, новая не создаётся
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                bookingRequested:
+                  $ref: '#/components/examples/BookingRequested'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: На эти даты у хоста нет свободного места
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://petsitting.example/problems/capacity-exceeded
+                title: На эти даты мест нет
+                status: 409
+                detail: У хоста заняты все места хотя бы на одну ночь периода.
+                request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    get:
+      tags: [bookings]
+      operationId: listBookings
+      summary: Мои брони или входящие запросы (FR-05, FR-06)
+      parameters:
+        - name: as
+          in: query
+          required: true
+          description: '`owner` — брони, где я владелец; `host` — запросы к моему профилю хоста.'
+          schema:
+            type: string
+            enum: [owner, host]
+          example: owner
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/BookingStatus' }
+          example: requested
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Брони, заезд позже — выше
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Booking' }
+                  next_cursor: { $ref: '#/components/schemas/NextCursor' }
+              examples:
+                bookingsPage:
+                  $ref: '#/components/examples/BookingsPage'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/bookings/{booking_id}:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+    get:
+      tags: [bookings]
+      operationId: getBooking
+      summary: Карточка брони (FR-05, FR-08)
+      description: |
+        Видна только сторонам брони. Контакты другой стороны — только после
+        подтверждения; до него поле `counterpart_contact` равно `null`.
+      responses:
+        '200':
+          description: Бронь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                bookingConfirmed:
+                  $ref: '#/components/examples/BookingConfirmed'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/bookings/{booking_id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+    post:
+      tags: [bookings]
+      operationId: decideBooking
+      summary: Подтвердить или отклонить запрос (FR-06)
+      description: |
+        Только хост брони. Вместимость проверяется при подтверждении под
+        блокировкой строки хоста (ADR-0007). Истёкший запрос (FR-13) — `409`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingDecisionCreate' }
+            examples:
+              confirm:
+                value: { result: confirmed }
+              decline:
+                value: { result: declined }
+      responses:
+        '201':
+          description: Решение принято
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                bookingConfirmed:
+                  $ref: '#/components/examples/BookingConfirmed'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Мест уже нет, решение уже принято или запрос истёк
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              examples:
+                capacity:
+                  value:
+                    type: https://petsitting.example/problems/capacity-exceeded
+                    title: На эти даты мест нет
+                    status: 409
+                    request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+                state:
+                  value:
+                    type: https://petsitting.example/problems/booking-state
+                    title: Бронь в этом состоянии нельзя изменить
+                    status: 409
+                    detail: Бронь уже в состоянии expired.
+                    request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/bookings/{booking_id}/cancellation:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+    post:
+      tags: [bookings]
+      operationId: cancelBooking
+      summary: Отменить бронь (FR-09)
+      description: Только владелец брони. Повторная отмена — `200` с текущим состоянием (И-3).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CancellationCreate' }
+            example:
+              reason: Поездка перенесена.
+      responses:
+        '201':
+          description: Бронь отменена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                bookingCancelled:
+                  $ref: '#/components/examples/BookingCancelled'
+        '200':
+          description: Бронь уже была отменена — состояние не меняется
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                bookingCancelled:
+                  $ref: '#/components/examples/BookingCancelled'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Передержка уже идёт, отклонена или истекла
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://petsitting.example/problems/booking-state
+                title: Бронь в этом состоянии нельзя отменить
+                status: 409
+                request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/bookings/{booking_id}/reports:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+    post:
+      tags: [bookings]
+      operationId: createReport
+      summary: Отправить фотоотчёт (FR-07)
+      description: Только хост брони, только пока передержка идёт. От 1 до 10 фото, каждое — JPEG или PNG до 10 МБ.
+      x-planned: true
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/ReportUpload' }
+            encoding:
+              photos:
+                contentType: image/jpeg, image/png
+      responses:
+        '201':
+          description: Отчёт сохранён
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+              examples:
+                report:
+                  $ref: '#/components/examples/Report'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Бронь не активна — передержка не идёт
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://petsitting.example/problems/booking-not-active
+                title: Передержка сейчас не идёт
+                status: 409
+                request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    get:
+      tags: [bookings]
+      operationId: listReports
+      summary: Отчёты по брони (FR-08)
+      x-planned: true
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Отчёты, новые сверху; пустой список — тоже ответ
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Report' }
+                  next_cursor: { $ref: '#/components/schemas/NextCursor' }
+              examples:
+                reportsPage:
+                  $ref: '#/components/examples/ReportsPage'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/bookings/{booking_id}/review:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+    post:
+      tags: [bookings]
+      operationId: createReview
+      summary: Оставить отзыв о хосте (FR-10)
+      description: Только владелец брони, только после завершения передержки, один раз.
+      x-planned: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewCreate' }
+            example:
+              rating: 5
+              text: Кот вернулся довольный, отчёты приходили каждый день.
+      responses:
+        '201':
+          description: Отзыв опубликован
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+              example:
+                id: 5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9
+                booking_id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                rating: 5
+                text: Кот вернулся довольный, отчёты приходили каждый день.
+                created_at: '2026-11-20T18:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Передержка не завершена или отзыв уже оставлен
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://petsitting.example/problems/review-not-allowed
+                title: Отзыв сейчас оставить нельзя
+                status: 409
+                detail: Отзыв по этой брони уже оставлен.
+                request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  # photos
+  /v1/photos/{photo_id}:
+    parameters:
+      - name: photo_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        example: 9d2f6c1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f
+    get:
+      tags: [photos]
+      operationId: getPhoto
+      summary: Файл фотографии (NFR-06, ADR-0006)
+      description: |
+        Фото профиля одобренного хоста открыто всем; фото отчёта — только
+        сторонам брони. Нет права — `404`.
+      security:
+        - {}
+        - bearerAuth: []
+      x-planned: true
+      responses:
+        '200':
+          description: Файл изображения
+          content:
+            image/jpeg:
+              schema: { type: string, contentMediaType: image/jpeg }
+            image/png:
+              schema: { type: string, contentMediaType: image/png }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Маркер доступа из `POST /v1/auth/token`, живёт 15 минут (NFR-02,
+        ADR-0004). Продление — `POST /v1/auth/refresh`. Отозвать маркер доступа
+        нельзя: выход отзывает только обновляющий маркер. Роль (`user` или
+        `moderator`) — в маркере; кто сторона брони, проверяет сервер.
+
+  headers:
+    Location:
+      description: Адрес созданного ресурса
+      schema: { type: string, format: uri-reference }
+      example: /v1/bookings/3fa85f64-5717-4562-b3fc-2c963f66afa6
+    RetryAfter:
+      description: Через сколько секунд можно повторить
+      schema: { type: integer, minimum: 1 }
+      example: 42
+    RefreshCookie:
+      description: '`refresh_token=…; HttpOnly; Secure; SameSite=Strict; Path=/v1/auth`'
+      schema: { type: string }
+      example: refresh_token=4c1d1f0e9b2a47e3a6b5d8c7e0f1a2b3; HttpOnly; Secure; SameSite=Strict; Path=/v1/auth
+
+  parameters:
+    HostId:
+      name: host_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      example: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+    BookingId:
+      name: booking_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      example: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+    CheckIn:
+      name: check_in
+      in: query
+      required: true
+      description: Дата заезда; не в прошлом
+      schema: { type: string, format: date }
+      example: '2026-12-20'
+    CheckOut:
+      name: check_out
+      in: query
+      required: true
+      description: Дата выезда; позже заезда хотя бы на одну ночь (И-1)
+      schema: { type: string, format: date }
+      example: '2026-12-27'
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      example: 20
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Значение `next_cursor` из предыдущей страницы; клиент его не разбирает
+      schema: { type: string }
+      example: eyJjaGVja19pbiI6IjIwMjYtMTItMjAifQ
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Ключ, который клиент придумывает на каждое намерение. Повтор с тем же
+        ключом и тем же телом возвращает `200` и исходную бронь; с тем же
+        ключом и другим телом — `422`. Ключ хранится 24 часа.
+      schema: { type: string, minLength: 8, maxLength: 128 }
+      example: 0b6f2a3c-1d4e-4f5a-9b8c-7d6e5f4a3b2c
+
+  responses:
+    Unauthorized:
+      description: Нет маркера, он истёк или подпись неверна
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://petsitting.example/problems/unauthorized
+            title: Нужно войти
+            status: 401
+            request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+    Forbidden:
+      description: Не хватает роли (например, нужна `moderator`)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://petsitting.example/problems/forbidden
+            title: Недостаточно прав
+            status: 403
+            request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+    NotFound:
+      description: Объекта нет, он чужой или скрыт — эти случаи не различаются
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://petsitting.example/problems/not-found
+            title: Не найдено
+            status: 404
+            request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+    ValidationFailed:
+      description: Тело или параметры не прошли проверку
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ValidationProblem' }
+          example:
+            type: https://petsitting.example/problems/validation
+            title: Данные не прошли проверку
+            status: 422
+            request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+            errors:
+              - field: check_out
+                message: Выезд должен быть позже заезда хотя бы на одну ночь.
+    TooManyRequests:
+      description: Превышена частота запросов
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://petsitting.example/problems/too-many-requests
+            title: Слишком много запросов
+            status: 429
+            request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+    PayloadTooLarge:
+      description: Файл больше 10 МБ (NFR-06)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://petsitting.example/problems/file-too-large
+            title: Файл больше 10 МБ
+            status: 413
+            request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+    UnsupportedMediaType:
+      description: Файл не JPEG и не PNG (NFR-06)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://petsitting.example/problems/unsupported-image
+            title: Нужен JPEG или PNG
+            status: 415
+            request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+
+  examples:
+    BookingRequested:
+      value:
+        id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+        host_id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+        owner_id: 00000000-0000-0000-0000-0000000000a1
+        pet:
+          pet_id: cccccccc-cccc-cccc-cccc-ccccccccccc1
+          species: cat
+          breed: Сибирская
+          weight_kg: 4.2
+          vaccinated_on: '2026-05-14'
+          notes: Боится пылесоса, ест только сухой корм.
+        check_in: '2026-12-20'
+        check_out: '2026-12-27'
+        status: requested
+        requested_at: '2026-12-04T09:00:00Z'
+        expires_at: '2026-12-06T09:00:00Z'
+        counterpart_contact: null
+    BookingConfirmed:
+      value:
+        id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+        host_id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+        owner_id: 00000000-0000-0000-0000-0000000000a1
+        pet:
+          pet_id: cccccccc-cccc-cccc-cccc-ccccccccccc1
+          species: cat
+          breed: Сибирская
+          weight_kg: 4.2
+          vaccinated_on: '2026-05-14'
+          notes: Боится пылесоса, ест только сухой корм.
+        check_in: '2026-12-20'
+        check_out: '2026-12-27'
+        status: confirmed
+        requested_at: '2026-12-04T09:00:00Z'
+        expires_at: '2026-12-06T09:00:00Z'
+        counterpart_contact:
+          display_name: Ольга
+          email: olga@example.com
+    BookingCancelled:
+      value:
+        id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+        host_id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+        owner_id: 00000000-0000-0000-0000-0000000000a1
+        pet:
+          pet_id: cccccccc-cccc-cccc-cccc-ccccccccccc1
+          species: cat
+          breed: Сибирская
+          weight_kg: 4.2
+          vaccinated_on: '2026-05-14'
+          notes: Боится пылесоса, ест только сухой корм.
+        check_in: '2026-12-20'
+        check_out: '2026-12-27'
+        status: cancelled
+        requested_at: '2026-12-04T09:00:00Z'
+        expires_at: '2026-12-06T09:00:00Z'
+        counterpart_contact: null
+    Report:
+      value:
+        id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+        booking_id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+        comment: Поел, поиграл с мячиком, спит на подоконнике.
+        photo_ids: [9d2f6c1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f]
+        created_at: '2026-12-21T19:00:00Z'
+
+    BookingsPage:
+      value:
+        items:
+          - id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+            host_id: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1
+            owner_id: 00000000-0000-0000-0000-0000000000a1
+            pet:
+              pet_id: cccccccc-cccc-cccc-cccc-ccccccccccc1
+              species: cat
+              breed: Сибирская
+              weight_kg: 4.2
+              vaccinated_on: '2026-05-14'
+            check_in: '2026-12-20'
+            check_out: '2026-12-27'
+            status: requested
+            requested_at: '2026-12-04T09:00:00Z'
+            expires_at: '2026-12-06T09:00:00Z'
+            counterpart_contact: null
+        next_cursor: eyJjaGVja19pbiI6IjIwMjYtMTItMjAifQ
+    ReportsPage:
+      value:
+        items:
+          - id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+            booking_id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+            comment: Поел, поиграл с мячиком, спит на подоконнике.
+            photo_ids: [9d2f6c1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f]
+            created_at: '2026-12-21T19:00:00Z'
+        next_cursor: null
+
+  schemas:
+    Problem:
+      type: object
+      description: Ошибка по RFC 9457
+      required: [type, title, status, request_id]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        request_id:
+          type: string
+          description: То же, что в заголовке `X-Request-ID` и в журнале
+
+    ValidationProblem:
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          properties:
+            errors:
+              type: array
+              items:
+                type: object
+                required: [field, message]
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+
+    NextCursor:
+      type: [string, 'null']
+      description: Курсор следующей страницы; `null` — страниц больше нет
+
+    # --- auth
+    UserCreate:
+      type: object
+      additionalProperties: false
+      required: [email, password, display_name]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          writeOnly: true
+          description: Не короче 8 символов (FR-11)
+        display_name: { type: string, minLength: 1, maxLength: 80 }
+
+    User:
+      type: object
+      required: [id, email, display_name, role]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        display_name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+
+    Role:
+      type: string
+      enum: [user, moderator]
+      description: Неизвестную роль клиент считает `user`.
+
+    Credentials:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, writeOnly: true }
+
+    AccessToken:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [bearer] }
+        expires_in:
+          type: integer
+          description: Секунд до истечения; 900 — 15 минут
+          maximum: 900
+
+    # --- hosts
+    HostCreate:
+      type: object
+      additionalProperties: false
+      required: [district, price_per_night, capacity]
+      properties:
+        district:
+          type: string
+          minLength: 1
+          description: Район из списка пилота (И-7)
+        price_per_night:
+          type: integer
+          exclusiveMinimum: 0
+          description: Рублей за сутки, больше нуля (И-6)
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 10
+          description: Сколько питомцев одновременно (И-5)
+        about: { type: string, maxLength: 2000 }
+
+    HostPublic:
+      type: object
+      description: Что видят все — без контактов и адреса (NFR-02)
+      required: [id, district, price_per_night, capacity, photo_ids, rating, reviews_count]
+      properties:
+        id: { type: string, format: uuid }
+        district: { type: string }
+        price_per_night: { type: integer }
+        capacity: { type: integer }
+        about: { type: string }
+        photo_ids:
+          type: array
+          items: { type: string, format: uuid }
+        rating:
+          type: [number, 'null']
+          minimum: 1
+          maximum: 5
+          description: Средняя оценка; `null`, пока отзывов нет
+        reviews_count: { type: integer, minimum: 0 }
+
+    HostOwnView:
+      type: object
+      description: Профиль глазами самого хоста — со статусом проверки (FR-12)
+      required: [id, district, price_per_night, capacity, photo_ids, status, rejection_reason]
+      properties:
+        id: { type: string, format: uuid }
+        district: { type: string }
+        price_per_night: { type: integer }
+        capacity: { type: integer }
+        about: { type: string }
+        photo_ids:
+          type: array
+          items: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/HostStatus' }
+        rejection_reason:
+          type: [string, 'null']
+          description: Есть только при `rejected` (И-8)
+
+    HostStatus:
+      type: string
+      enum: [pending, approved, rejected]
+      description: Неизвестное значение клиент показывает как «на проверке».
+
+    HostVerification:
+      type: object
+      required: [id, host, submitted_at]
+      properties:
+        id: { type: string, format: uuid }
+        host: { $ref: '#/components/schemas/HostOwnView' }
+        submitted_at: { type: string, format: date-time }
+
+    VerificationDecisionCreate:
+      type: object
+      additionalProperties: false
+      required: [result]
+      properties:
+        result:
+          type: string
+          enum: [approved, rejected]
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Обязательна при `rejected` (И-8)
+      if:
+        properties: { result: { const: rejected } }
+      then:
+        required: [reason]
+
+    VerificationDecision:
+      type: object
+      required: [host_id, result, reason, decided_at]
+      properties:
+        host_id: { type: string, format: uuid }
+        result: { type: string, enum: [approved, rejected] }
+        reason: { type: [string, 'null'] }
+        decided_at: { type: string, format: date-time }
+
+    # --- pets
+    Species:
+      type: string
+      enum: [cat, dog]
+      description: Неизвестный вид клиент показывает как «другое».
+
+    PetCreate:
+      type: object
+      additionalProperties: false
+      required: [species, breed, weight_kg, vaccinated_on]
+      properties:
+        species: { $ref: '#/components/schemas/Species' }
+        breed: { type: string, minLength: 1, maxLength: 100 }
+        weight_kg:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 120
+          description: Больше нуля (И-10)
+        vaccinated_on:
+          type: string
+          format: date
+          description: Дата последней прививки; не в будущем
+        notes: { type: string, maxLength: 2000 }
+
+    Pet:
+      type: object
+      required: [id, species, breed, weight_kg, vaccinated_on]
+      properties:
+        id: { type: string, format: uuid }
+        species: { $ref: '#/components/schemas/Species' }
+        breed: { type: string }
+        weight_kg: { type: number }
+        vaccinated_on: { type: string, format: date }
+        notes: { type: string }
+
+    PetSnapshot:
+      type: object
+      description: Снимок карточки на момент запроса брони; дальше не меняется (И-4)
+      required: [pet_id, species, breed, weight_kg, vaccinated_on]
+      properties:
+        pet_id: { type: string, format: uuid }
+        species: { $ref: '#/components/schemas/Species' }
+        breed: { type: string }
+        weight_kg: { type: number }
+        vaccinated_on: { type: string, format: date }
+        notes: { type: string }
+
+    # --- bookings
+    BookingStatus:
+      type: string
+      enum: [requested, confirmed, declined, cancelled, expired]
+      description: |
+        `expired` вычисляется при чтении: запрос без ответа 48 часов (FR-13).
+        Неизвестное значение клиент показывает как есть и не даёт действий с бронью.
+
+    BookingCreate:
+      type: object
+      additionalProperties: false
+      required: [host_id, pet_id, check_in, check_out]
+      properties:
+        host_id: { type: string, format: uuid }
+        pet_id: { type: string, format: uuid }
+        check_in:
+          type: string
+          format: date
+          description: Дата заезда; не в прошлом
+        check_out:
+          type: string
+          format: date
+          description: Дата выезда; период `[check_in, check_out)`, хотя бы одна ночь (И-1)
+
+    Booking:
+      type: object
+      required: [id, host_id, owner_id, pet, check_in, check_out, status, requested_at, expires_at, counterpart_contact]
+      properties:
+        id: { type: string, format: uuid }
+        host_id: { type: string, format: uuid }
+        owner_id: { type: string, format: uuid }
+        pet: { $ref: '#/components/schemas/PetSnapshot' }
+        check_in: { type: string, format: date }
+        check_out: { type: string, format: date }
+        status: { $ref: '#/components/schemas/BookingStatus' }
+        requested_at: { type: string, format: date-time }
+        expires_at:
+          type: string
+          format: date-time
+          description: Когда запрос истечёт без ответа хоста; важно только при `requested`
+        counterpart_contact:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/Contact'
+          description: Контакты другой стороны — только после подтверждения
+
+    Contact:
+      type: object
+      required: [display_name, email]
+      properties:
+        display_name: { type: string }
+        email: { type: string, format: email }
+
+    BookingDecisionCreate:
+      type: object
+      additionalProperties: false
+      required: [result]
+      properties:
+        result:
+          type: string
+          enum: [confirmed, declined]
+
+    CancellationCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 1000 }
+
+    # --- reports, reviews, photos
+    PhotoUpload:
+      type: object
+      required: [file]
+      properties:
+        file:
+          type: string
+          contentMediaType: application/octet-stream
+          description: JPEG или PNG, не больше 10 МБ
+
+    Photo:
+      type: object
+      required: [id, content_type, size_bytes, uploaded_at]
+      properties:
+        id: { type: string, format: uuid }
+        content_type: { type: string, enum: [image/jpeg, image/png] }
+        size_bytes: { type: integer, maximum: 10485760 }
+        uploaded_at: { type: string, format: date-time }
+
+    ReportUpload:
+      type: object
+      required: [photos]
+      properties:
+        comment: { type: string, maxLength: 2000 }
+        photos:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items:
+            type: string
+            contentMediaType: application/octet-stream
+
+    Report:
+      type: object
+      required: [id, booking_id, photo_ids, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        booking_id: { type: string, format: uuid }
+        comment: { type: string }
+        photo_ids:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+
+    ReviewCreate:
+      type: object
+      additionalProperties: false
+      required: [rating]
+      properties:
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        text: { type: string, maxLength: 2000 }
+
+    Review:
+      type: object
+      required: [id, booking_id, rating, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        booking_id: { type: string, format: uuid }
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        text: { type: string }
+        created_at: { type: string, format: date-time }
