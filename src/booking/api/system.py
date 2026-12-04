@@ -29,3 +29,9 @@ async def version(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> VersionResponse:
     return VersionResponse(version=settings.app_version, environment=settings.environment)
+
+
+@router.get("/v1/ping")
+def ping() -> dict[str, str]:
+    """Intentional red-CI demo: a handler that the description does not know."""
+    return {"pong": "ok"}
