@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from sqlalchemy.exc import DataError
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
@@ -50,6 +51,14 @@ def problem_response(
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, error: HTTPException) -> JSONResponse:
+        if error.status_code == 400:
+            # The framework answers 400 when the body cannot be read as JSON at all;
+            # the contract has one code for any unusable input (schemathesis finding).
+            return problem_response(
+                422,
+                request.state.request_id,
+                fields=[{"field": "body", "message": "Body is not valid JSON"}],
+            )
         return problem_response(
             error.status_code,
             request.state.request_id,
@@ -74,3 +83,13 @@ def install_error_handlers(app: FastAPI) -> None:
         status = ERROR_STATUS.get(type(error), 500)
         detail = "Not Found" if status == 404 else str(error)
         return problem_response(status, request.state.request_id, detail=detail)
+
+    @app.exception_handler(DataError)
+    async def unstorable_value(request: Request, error: DataError) -> JSONResponse:
+        # The value passed validation but the database cannot store it: a number past
+        # bigint, a NUL character in text (schemathesis findings). Bad input, not a 500.
+        return problem_response(
+            422,
+            request.state.request_id,
+            fields=[{"field": "body", "message": "Value cannot be stored"}],
+        )

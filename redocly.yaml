@@ -1,0 +1,12 @@
+# redocly lint docs/api/openapi.yaml — the recommended rules, three switched off on purpose.
+extends:
+  - recommended
+
+rules:
+  # Coursework project: no licence is granted to anyone.
+  info-license: off
+  # The only server is the local Docker Compose stand; there is no public address.
+  no-server-example.com: off
+  # False positive: `then: required: [reason]` in VerificationDecisionCreate refers
+  # to the `reason` property defined next to it, which the rule does not look at.
+  no-required-schema-properties-undefined: off

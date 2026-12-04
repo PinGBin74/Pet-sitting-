@@ -62,5 +62,6 @@ dev = [
     "pytest-cov>=7.1.0",
     "pyyaml>=6.0",
     "ruff>=0.17.5",
+    "schemathesis>=4.35.0",
     "testcontainers[postgresql]>=4.15.0",
 ]
