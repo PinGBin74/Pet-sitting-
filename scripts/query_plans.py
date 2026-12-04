@@ -149,8 +149,8 @@ async def report(dsn: str) -> str:
                 without_index = await _plan_without(connection, probe)
                 out.append(f"### {probe.title}\n")
                 out.append(f"Индекс `{probe.index}`.\n")
-                out.append(f"**Без индекса:**\n\n```\n{without_index}\n```\n")
-                out.append(f"**С индексом:**\n\n```\n{with_index}\n```\n")
+                out.append(f"**Без индекса:**\n\n```text\n{without_index}\n```\n")
+                out.append(f"**С индексом:**\n\n```text\n{with_index}\n```\n")
         finally:
             await transaction.rollback()
     finally:
