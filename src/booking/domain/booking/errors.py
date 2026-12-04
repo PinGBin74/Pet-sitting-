@@ -52,15 +52,3 @@ class HostNotFoundError(BookingError):
 
 class HostUnavailableError(BookingError):
     """Confirmed bookings already fill the host's capacity on some night (AC-05.2). → 409"""
-
-
-class DuplicateParticipant(BookingError):
-    """И-6: participant is already in the booking."""
-
-
-class CapacityExceeded(BookingError):
-    """И-3: participants exceed seat capacity."""
-
-
-class SeatAlreadyBooked(BookingError):
-    """The host is already taken for this period - 409"""
