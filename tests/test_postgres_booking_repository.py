@@ -200,3 +200,19 @@ async def test_overlap_boundaries(seeded, start_day: int, nights: int, conflicts
     assert len(found) == conflicts, (
         f"probe {probe.period} vs base {base.period}: expected {conflicts}, got {found}"
     )
+
+
+async def test_both_pairs_of_date_columns_are_written(seeded) -> None:
+    """Expand-then-contract, release 0.9.0: old instances still read starts_at/ends_at."""
+    repo = PostgresBookingRepository(seeded)
+    booking = _booking(1, start_day=10, nights=2)
+
+    await repo.add(booking)
+    row = await seeded.fetchrow(
+        "SELECT check_in, check_out, (starts_at AT TIME ZONE 'UTC')::date AS old_in,"
+        " (ends_at AT TIME ZONE 'UTC')::date AS old_out FROM bookings WHERE id = $1",
+        booking.id,
+    )
+
+    assert (row["check_in"], row["check_out"]) == (date(2026, 12, 10), date(2026, 12, 12))
+    assert (row["old_in"], row["old_out"]) == (row["check_in"], row["check_out"])

@@ -24,9 +24,11 @@ from booking.domain.booking import (
     StayPeriod,
 )
 
+# Release 0.9.0 (expand): both pairs of columns are written, the old one is read.
 _INSERT = """
-    INSERT INTO bookings (id, host_id, owner_id, pet_id, starts_at, ends_at, status, pet_snapshot)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    INSERT INTO bookings (id, host_id, owner_id, pet_id, starts_at, ends_at,
+                          check_in, check_out, status, pet_snapshot)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 """
 
 _FIND_BY_ID = """
@@ -67,6 +69,8 @@ class PostgresBookingRepository:
                 booking.pet.pet_id,
                 _midnight(booking.period.check_in),
                 _midnight(booking.period.check_out),
+                booking.period.check_in,
+                booking.period.check_out,
                 booking.stored_status.value,
                 _pet_to_json(booking.pet),
             )
