@@ -561,7 +561,6 @@ paths:
                     vaccinated_on: '2026-05-14'
                     notes: Боится пылесоса, ест только сухой корм.
                 next_cursor: null
-        '401': { $ref: '#/components/responses/Unauthorized' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   # bookings
