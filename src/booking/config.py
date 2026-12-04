@@ -34,6 +34,17 @@ class Settings(BaseSettings):
     app_version: str = Field(default="0.0.0-dev", min_length=1)
     database_url: PostgresDsn = Field(repr=False)
     create_pool_on_startup: bool = True
+    # Browser origins allowed to call the API (the LR 8 client). JSON list in the
+    # environment: CORS_ALLOWED_ORIGINS='["https://app.example.org"]'.
+    cors_allowed_origins: list[str] = Field(default=["http://localhost:5173"])
+
+    @field_validator("cors_allowed_origins")
+    @classmethod
+    def _explicit_origins(cls, origins: list[str]) -> list[str]:
+        for origin in origins:
+            if origin == "*" or not origin.startswith(("http://", "https://")):
+                raise ValueError("list explicit origins like https://host:port, not '*'")
+        return origins
 
     @field_validator("log_level", "environment", mode="before")
     @classmethod
