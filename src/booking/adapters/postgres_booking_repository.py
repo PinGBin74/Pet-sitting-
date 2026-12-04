@@ -24,7 +24,7 @@ from booking.domain.booking import (
     StayPeriod,
 )
 
-# Release 0.9.0 (expand): both pairs of columns are written, the old one is read.
+# Release 0.9.1: both pairs of columns are written, the new one is read.
 _INSERT = """
     INSERT INTO bookings (id, host_id, owner_id, pet_id, starts_at, ends_at,
                           check_in, check_out, status, pet_snapshot)
@@ -32,18 +32,18 @@ _INSERT = """
 """
 
 _FIND_BY_ID = """
-    SELECT id, host_id, owner_id, starts_at, ends_at, status, pet_snapshot,
+    SELECT id, host_id, owner_id, check_in, check_out, status, pet_snapshot,
            cancel_reason, cancelled_by, created_at
       FROM bookings
      WHERE id = $1
 """
 
 _FIND_CONFIRMED_OVERLAPPING = """
-    SELECT starts_at, ends_at
+    SELECT check_in, check_out
       FROM bookings
      WHERE host_id = $1
        AND status = 'confirmed'
-       AND tstzrange(starts_at, ends_at, '[)') && tstzrange($2, $3, '[)')
+       AND daterange(check_in, check_out, '[)') && daterange($2, $3, '[)')
 """
 
 # Foreign keys of `bookings` → the domain error the caller expects.
@@ -88,8 +88,8 @@ class PostgresBookingRepository:
         rows = await self._connection.fetch(
             _FIND_CONFIRMED_OVERLAPPING,
             host_id,
-            _midnight(overlapping.check_in),
-            _midnight(overlapping.check_out),
+            overlapping.check_in,
+            overlapping.check_out,
         )
         return [_period(row) for row in rows]
 
@@ -99,11 +99,7 @@ def _midnight(day: date) -> datetime:
 
 
 def _period(row: asyncpg.Record) -> StayPeriod:
-    # Stored as UTC midnight: take the date in UTC so the night does not shift.
-    return StayPeriod(
-        check_in=row["starts_at"].astimezone(UTC).date(),
-        check_out=row["ends_at"].astimezone(UTC).date(),
-    )
+    return StayPeriod(check_in=row["check_in"], check_out=row["check_out"])
 
 
 def _pet_to_json(pet: PetSnapshot) -> str:

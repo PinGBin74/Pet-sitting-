@@ -203,7 +203,7 @@ async def test_overlap_boundaries(seeded, start_day: int, nights: int, conflicts
 
 
 async def test_both_pairs_of_date_columns_are_written(seeded) -> None:
-    """Expand-then-contract, release 0.9.0: old instances still read starts_at/ends_at."""
+    """Expand-then-contract, release 0.9.1: a 0.9.0 instance still reads starts_at/ends_at."""
     repo = PostgresBookingRepository(seeded)
     booking = _booking(1, start_day=10, nights=2)
 
