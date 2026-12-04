@@ -54,8 +54,6 @@ def decode_access_token(token: str, secret: str) -> dict[str, object]:
         algorithms=["HS256"],
         options={"require": ["sub", "exp", "iat", "jti", "typ"]},
     )
-    if claims["typ"] != "access":
-        raise jwt.InvalidTokenError("Invalid token type")
     if (
         not isinstance(claims["exp"], int)
         or not isinstance(claims["iat"], int)
