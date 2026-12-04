@@ -129,10 +129,11 @@ jobs:
   contract:
     name: API contract
     runs-on: ubuntu-latest
-    env:
-      JWT_SECRET: contract-job-only-signing-key-0123456789
     steps:
       - uses: actions/checkout@v4
+
+      - name: One-off signing key for this run
+        run: echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
