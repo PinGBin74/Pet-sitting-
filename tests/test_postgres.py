@@ -555,3 +555,30 @@ def test_postgres_creation_and_cancellation_do_not_deadlock(postgres_engine: Eng
     with Session(postgres_engine) as session:
         assert session.get(BookingRow, booking_id).status == "cancelled"
         assert len(session.scalars(select(BookingRow)).all()) == 2
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "who"),
+    [
+        # Past bigint: PostgreSQL refuses the number (schemathesis finding, was 500).
+        ("/v1/hosts", {"district": "Central", "price_per_night": 2**63, "capacity": 2}, "owner"),
+        # NUL in text: PostgreSQL refuses the character (schemathesis finding, was 500).
+        (
+            "/v1/users",
+            {"email": "nul@example.org", "display_name": "a\x00b", "password": "eight123"},
+            None,
+        ),
+    ],
+)
+def test_postgres_unstorable_values_are_422_not_500(
+    postgres_engine: Engine, path: str, body: dict[str, object], who: str | None
+) -> None:
+    from fastapi.testclient import TestClient
+
+    app, headers, _ = _booking_setup(postgres_engine)
+    with TestClient(app, base_url="https://testserver") as client:
+        response = client.post(
+            path, json=body, headers={"Authorization": headers[who]} if who else {}
+        )
+    assert response.status_code == 422, response.text
+    assert response.json()["errors"] == [{"field": "body", "message": "Value cannot be stored"}]

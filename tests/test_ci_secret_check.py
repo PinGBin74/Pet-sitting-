@@ -53,7 +53,7 @@ def test_ci_ignores_environment_dependencies(tmp_path: Path) -> None:
 
 
 def test_workflow_uses_the_tested_secret_guard() -> None:
-    workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "python3 scripts/check_secrets.py" in workflow
 
 

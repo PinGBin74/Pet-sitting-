@@ -167,6 +167,7 @@ paths:
                 status: 401
                 request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
 
+        '422': { $ref: '#/components/responses/ValidationFailed' }
   /v1/auth/logout:
     post:
       tags: [auth]
@@ -187,7 +188,6 @@ paths:
       operationId: createHostProfile
       summary: Создать профиль хоста (FR-01)
       description: Профиль создаётся в состоянии `pending` и в поиске не виден, пока модератор его не одобрит.
-      x-planned: true
       requestBody:
         required: true
         content:
@@ -236,7 +236,6 @@ paths:
         период есть свободное место. Контактов и адреса в ответе нет (NFR-02).
         Время ответа — NFR-01.
       security: []
-      x-planned: true
       parameters:
         - name: district
           in: query
@@ -287,7 +286,6 @@ paths:
       security:
         - {}
         - bearerAuth: []
-      x-planned: true
       responses:
         '200':
           description: Профиль хоста
@@ -320,7 +318,18 @@ paths:
                     photo_ids: []
                     status: rejected
                     rejection_reason: Нет ни одной фотографии места, где будет жить питомец.
+        '401':
+          description: Маркер передан, но недействителен; без маркера профиль открыт
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://petsitting.example/problems/unauthorized
+                title: Нужно войти
+                status: 401
+                request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /v1/hosts/{host_id}/photos:
     parameters:
@@ -335,6 +344,8 @@ paths:
         content:
           multipart/form-data:
             schema: { $ref: '#/components/schemas/PhotoUpload' }
+            example:
+              file: (двоичное содержимое cat.jpg, 3 МБ)
             encoding:
               file:
                 contentType: image/jpeg, image/png
@@ -355,6 +366,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /v1/hosts/{host_id}/reviews:
     parameters:
@@ -390,6 +402,7 @@ paths:
                     created_at: '2026-11-20T18:00:00Z'
                 next_cursor: null
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   # moderation
   /v1/host-verifications:
@@ -398,7 +411,6 @@ paths:
       operationId: listHostVerifications
       summary: Очередь заявок хостов (FR-02)
       description: Только для роли `moderator`; остальным — `403`.
-      x-planned: true
       parameters:
         - name: status
           in: query
@@ -439,6 +451,7 @@ paths:
                 next_cursor: null
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /v1/host-verifications/{host_id}/decision:
     parameters:
@@ -447,7 +460,6 @@ paths:
       tags: [moderation]
       operationId: decideHostVerification
       summary: Одобрить или отклонить хоста (FR-02)
-      x-planned: true
       requestBody:
         required: true
         content:
@@ -550,6 +562,7 @@ paths:
                     notes: Боится пылесоса, ест только сухой корм.
                 next_cursor: null
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   # bookings
   /v1/bookings:
@@ -667,6 +680,7 @@ paths:
                   $ref: '#/components/examples/BookingConfirmed'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /v1/bookings/{booking_id}/decision:
     parameters:
@@ -780,6 +794,11 @@ paths:
         content:
           multipart/form-data:
             schema: { $ref: '#/components/schemas/ReportUpload' }
+            example:
+              comment: Поел, поиграл с мячиком, спит на подоконнике.
+              photos:
+                - (двоичное содержимое morning.jpg)
+                - (двоичное содержимое evening.png)
             encoding:
               photos:
                 contentType: image/jpeg, image/png
@@ -835,6 +854,7 @@ paths:
                   $ref: '#/components/examples/ReportsPage'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /v1/bookings/{booking_id}/review:
     parameters:
@@ -909,7 +929,9 @@ paths:
               schema: { type: string, contentMediaType: image/jpeg }
             image/png:
               schema: { type: string, contentMediaType: image/png }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
 components:
   securitySchemes:

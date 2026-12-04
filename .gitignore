@@ -35,3 +35,4 @@ tmp/
 .mypy_cache/
 .coverage
 htmlcov/
+.schemathesis/

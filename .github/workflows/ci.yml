@@ -126,6 +126,61 @@ jobs:
           fi
           echo "Граница слоёв соблюдена"
 
+  contract:
+    name: API contract
+    runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: contract-job-only-signing-key-0123456789
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Specification is valid OpenAPI
+        run: npx --yes @redocly/cli@2 lint docs/api/openapi.yaml
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      - name: Specification matches the implementation
+        run: uv run pytest tests/test_openapi_coverage.py tests/test_openapi_errors.py -q
+
+      - name: Start the service
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 30); do curl -fsS localhost:8080/health && exit 0 || sleep 2; done
+          docker compose logs
+          exit 1
+
+      - name: Responses conform to the schemas
+        run: |
+          curl -fsS -X POST localhost:8080/v1/users -H 'Content-Type: application/json' \
+            -d '{"email":"contract@example.com","password":"contract-run-42","display_name":"Contract"}'
+          token=$(curl -fsS -X POST localhost:8080/v1/auth/token -H 'Content-Type: application/json' \
+            -d '{"email":"contract@example.com","password":"contract-run-42"}' | jq -r .access_token)
+          echo "::add-mask::$token"
+          # positive_data_acceptance is off: some valid-by-schema inputs are refused by
+          # rules a schema cannot state (opaque cursor, reserved e-mail domains);
+          # see "Находки schemathesis" in docs/api/README.md
+          uv run schemathesis run docs/api/openapi.yaml --url http://localhost:8080 \
+            --checks all --exclude-checks positive_data_acceptance \
+            --max-examples 30 -H "Authorization: Bearer $token"
+
+      - name: Service log on failure
+        if: failure()
+        run: docker compose logs api
+
+      - name: Stop the service
+        if: always()
+        run: docker compose down -v
+
   image:
     name: Docker image builds
     runs-on: ubuntu-latest

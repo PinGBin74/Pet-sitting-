@@ -7,7 +7,7 @@ import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 
 CONTRACT_PATH = Path(__file__).resolve().parent.parent / "docs" / "api" / "openapi.yaml"
-CONTRACT = yaml.safe_load(CONTRACT_PATH.read_text())
+CONTRACT = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
 
 
 def resolve(value: dict[str, Any]) -> dict[str, Any]:
