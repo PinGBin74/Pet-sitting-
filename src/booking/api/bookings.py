@@ -2,14 +2,15 @@
 
 import asyncio
 import hashlib
-from datetime import date, datetime
-from typing import Annotated, Any, Literal
+import re
+from datetime import date, datetime, timedelta
+from typing import Annotated, Literal
 from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 from starlette.responses import JSONResponse
 
@@ -24,10 +25,11 @@ from booking.api.dependencies import (
     save_state,
     snapshot_json,
 )
+from booking.api.pagination import decode_cursor, next_cursor
 from booking.api.rate_limit import BOOKING_CREATE_LIMIT, rate_limit
 from booking.domain.booking import Booking, BookingStatus, HostUnavailableError, has_free_capacity
 from booking.services.create_booking import CreateBooking, CreateBookingCommand
-from booking.storage import BookingRow, HostRow, IdempotencyRow, UserRow, get_session
+from booking.storage import BookingRow, HostRow, IdempotencyRow, PetRow, UserRow, get_session
 
 router = APIRouter(tags=["bookings"])
 Database = Annotated[Session, Depends(get_session)]
@@ -41,6 +43,13 @@ class BookingCreate(BaseModel):
     check_in: date
     check_out: date
 
+    @field_validator("check_in", "check_out", mode="before")
+    @classmethod
+    def iso_date_string(cls, value: object) -> object:
+        if not isinstance(value, str) or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) is None:
+            raise ValueError("An ISO date string is required")
+        return value
+
 
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -49,64 +58,65 @@ class Decision(BaseModel):
 
 class CancellationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    reason: str | None = Field(default=None, max_length=4000)
+    reason: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def supplied_reason_is_not_null(self) -> "CancellationRequest":
+        if "reason" in self.model_fields_set and self.reason is None:
+            raise ValueError("reason must be a string when supplied")
+        return self
+
+
+class BookingPet(BaseModel):
+    pet_id: UUID
+    species: Literal["cat", "dog"]
+    breed: str
+    weight_kg: float
+    vaccinated_on: date
+    notes: str = ""
 
 
 class BookingResponse(BaseModel):
     id: str
     owner_id: str
     host_id: str
-    pet_id: str
-    pet: dict[str, Any]
+    pet: BookingPet
     check_in: date
     check_out: date
     status: BookingStatus
     requested_at: datetime
     expires_at: datetime
-    decided_at: datetime | None
-    cancellation: dict[str, Any] | None = None
-    contacts: dict[str, Any] | None = None
+    counterpart_contact: dict[str, str] | None
 
 
 class BookingPage(BaseModel):
     items: list[BookingResponse]
-    limit: int
-    offset: int
+    next_cursor: str | None
 
 
-def representation(booking: Booking, session: Session) -> BookingResponse:
+def representation(booking: Booking, session: Session, viewer: CurrentUser) -> BookingResponse:
     status = booking.status_at(SystemClock().now())
-    contacts = None
+    counterpart = None
     if status == BookingStatus.CONFIRMED:
         host = session.get(HostRow, str(booking.host_id))
         assert host
-        people = {"owner": str(booking.owner_id), "host": host.user_id}
-        contacts = {}
-        for party, user_id in people.items():
-            person = session.get(UserRow, user_id)
-            assert person
-            contacts[party] = {"display_name": person.display_name, "email": person.email}
-    cancellation = None
-    if booking.cancellation:
-        cancellation = {
-            "by": str(booking.cancellation.cancelled_by),
-            "at": booking.cancellation.cancelled_at,
-            "reason": booking.cancellation.reason,
-        }
+        other_id = host.user_id if str(booking.owner_id) == viewer.id else str(booking.owner_id)
+        person = session.get(UserRow, other_id)
+        assert person
+        counterpart = {"display_name": person.display_name, "email": person.email}
+    pet = snapshot_json(booking.pet)
+    pet["weight_kg"] = float(booking.pet.weight_kg)
     return BookingResponse(
         id=str(booking.id),
         owner_id=str(booking.owner_id),
         host_id=str(booking.host_id),
-        pet_id=str(booking.pet.pet_id),
-        pet=snapshot_json(booking.pet),
+        pet=BookingPet.model_validate(pet),
         check_in=booking.period.check_in,
         check_out=booking.period.check_out,
         status=status,
         requested_at=booking.requested_at,
         expires_at=booking.expires_at,
-        decided_at=booking.decided_at,
-        cancellation=cancellation,
-        contacts=contacts,
+        counterpart_contact=counterpart,
     )
 
 
@@ -114,26 +124,41 @@ def representation(booking: Booking, session: Session) -> BookingResponse:
     "/v1/bookings",
     status_code=201,
     response_model=BookingResponse,
+    operation_id="createBooking",
     dependencies=[Depends(rate_limit("bookings:create", *BOOKING_CREATE_LIMIT))],
 )
 def create_booking(
     body: BookingCreate,
     user: Authenticated,
     session: Database,
-    idempotency_key: Annotated[str, Header(min_length=1, max_length=200)],
+    idempotency_key: Annotated[str, Header(min_length=8, max_length=128)],
 ) -> JSONResponse:
     # NO KEY UPDATE serializes first uses of a key but allows cancellation's
     # cancelled_by foreign key to take KEY SHARE without deadlocking.
     session.scalar(select(UserRow).where(UserRow.id == user.id).with_for_update(key_share=True))
     request_hash = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
     previous = session.get(IdempotencyRow, (user.id, idempotency_key))
+    if previous and previous.created_at + timedelta(hours=24) <= SystemClock().now():
+        session.delete(previous)
+        session.flush()
+        previous = None
     if previous:
         if previous.request_hash != request_hash:
             raise HTTPException(422, "Idempotency-Key was already used with a different body")
-        return JSONResponse(
-            previous.response, status_code=201, headers={"Location": previous.location}
-        )
+        # Existing keys may predate the authored response contract. Keep their
+        # original booking and timestamps; normalize the representation only.
+        cached = dict(previous.response)
+        if "counterpart_contact" not in cached:
+            old_contacts = cached.get("contacts") or {}
+            cached["counterpart_contact"] = (
+                old_contacts.get("host") if cached.get("status") == "confirmed" else None
+            )
+        result = BookingResponse.model_validate(cached).model_dump(mode="json")
+        return JSONResponse(result, status_code=200, headers={"Location": previous.location})
     session.scalar(select(HostRow).where(HostRow.id == str(body.host_id)).with_for_update())
+    pet = session.get(PetRow, str(body.pet_id))
+    if pet is not None and pet.owner_id == user.id and pet.vaccinated_on is None:
+        raise HTTPException(422, "Pet vaccination date is required")
     notifier = DeferredNotifier()
     scenario = CreateBooking(
         bookings=SqlBookings(session),
@@ -146,7 +171,7 @@ def create_booking(
     booking = asyncio.run(
         scenario(CreateBookingCommand(owner_id=UUID(user.id), **body.model_dump()))
     )
-    result = representation(booking, session).model_dump(mode="json")
+    result = representation(booking, session, user).model_dump(mode="json")
     location = f"/v1/bookings/{booking.id}"
     session.add(
         IdempotencyRow(
@@ -162,13 +187,14 @@ def create_booking(
     return JSONResponse(result, status_code=201, headers={"Location": location})
 
 
-@router.get("/v1/bookings", response_model=BookingPage)
+@router.get("/v1/bookings", response_model=BookingPage, operation_id="listBookings")
 def list_bookings(
     user: Authenticated,
     session: Database,
-    view: Annotated[Literal["owner", "host"], Query(alias="as")] = "owner",
+    view: Annotated[Literal["owner", "host"], Query(alias="as")],
+    status: BookingStatus | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    cursor: str | None = None,
 ) -> BookingPage:
     query = select(BookingRow)
     if view == "owner":
@@ -177,11 +203,30 @@ def list_bookings(
         query = query.join(HostRow, BookingRow.host_id == HostRow.id).where(
             HostRow.user_id == user.id
         )
+    expiry = SystemClock().now() - timedelta(hours=48)
+    if status == BookingStatus.EXPIRED:
+        query = query.where(
+            or_(
+                BookingRow.status == "expired",
+                and_(
+                    BookingRow.status == "requested",
+                    BookingRow.requested_at <= expiry,
+                ),
+            )
+        )
+    elif status == BookingStatus.REQUESTED:
+        query = query.where(BookingRow.status == "requested", BookingRow.requested_at > expiry)
+    elif status is not None:
+        query = query.where(BookingRow.status == status.value)
+    scope = f"bookings:{user.id}:{view}:{status or ''}"
+    offset = decode_cursor(cursor, scope)
     rows = session.scalars(
-        query.order_by(BookingRow.requested_at.desc(), BookingRow.id).limit(limit).offset(offset)
+        query.order_by(BookingRow.check_in.desc(), BookingRow.id).limit(limit + 1).offset(offset)
     ).all()
+    visible = rows[:limit]
     return BookingPage(
-        items=[representation(restore(row), session) for row in rows], limit=limit, offset=offset
+        items=[representation(restore(row), session, user) for row in visible],
+        next_cursor=next_cursor(offset, len(visible), len(rows) > limit, scope),
     )
 
 
@@ -212,12 +257,17 @@ def accessible(
     return row
 
 
-@router.get("/v1/bookings/{booking_id}", response_model=BookingResponse)
+@router.get("/v1/bookings/{booking_id}", response_model=BookingResponse, operation_id="getBooking")
 def get_booking(booking_id: UUID, user: Authenticated, session: Database) -> BookingResponse:
-    return representation(restore(accessible(booking_id, user, session)), session)
+    return representation(restore(accessible(booking_id, user, session)), session, user)
 
 
-@router.post("/v1/bookings/{booking_id}/decision", status_code=201, response_model=BookingResponse)
+@router.post(
+    "/v1/bookings/{booking_id}/decision",
+    status_code=201,
+    response_model=BookingResponse,
+    operation_id="decideBooking",
+)
 def decide_booking(
     booking_id: UUID,
     body: Decision,
@@ -240,7 +290,7 @@ def decide_booking(
     else:
         booking.decline(now)
     save_state(row, booking)
-    result = representation(booking, session)
+    result = representation(booking, session, user)
     session.commit()
     structlog.get_logger(__name__).info("booking.decided", booking_id=row.id, result=body.result)
     response.headers["Location"] = f"/v1/bookings/{booking_id}/decision"
@@ -248,23 +298,26 @@ def decide_booking(
 
 
 @router.post(
-    "/v1/bookings/{booking_id}/cancellation", status_code=201, response_model=BookingResponse
+    "/v1/bookings/{booking_id}/cancellation",
+    status_code=201,
+    response_model=BookingResponse,
+    operation_id="cancelBooking",
 )
 def cancel_booking(
     booking_id: UUID,
-    body: CancellationRequest,
     response: Response,
     user: Authenticated,
     session: Database,
+    body: CancellationRequest | None = None,
 ) -> BookingResponse:
     row = accessible(booking_id, user, session, party="owner", lock=True)
     booking = restore(row)
     repeated = booking.stored_status == BookingStatus.CANCELLED
     if not repeated and booking.period.check_in <= SystemClock().today():
         raise HTTPException(409, "The stay has started; contact the host")
-    booking.cancel(by=UUID(user.id), now=SystemClock().now(), reason=body.reason)
+    booking.cancel(by=UUID(user.id), now=SystemClock().now(), reason=body.reason if body else None)
     save_state(row, booking)
-    result = representation(booking, session)
+    result = representation(booking, session, user)
     session.commit()
     if repeated:
         response.status_code = 200

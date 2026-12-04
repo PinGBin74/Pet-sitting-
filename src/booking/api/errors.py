@@ -40,6 +40,8 @@ def problem_response(
     }
     if fields is not None:
         body["errors"] = fields
+    elif status == 422:
+        body["errors"] = [{"field": "request", "message": detail or "Invalid value"}]
     return JSONResponse(
         body, status_code=status, media_type="application/problem+json", headers=headers
     )
@@ -59,7 +61,10 @@ def install_error_handlers(app: FastAPI) -> None:
     async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
         # Do not echo rejected inputs or validator messages containing secrets.
         fields = [
-            {"field": ".".join(map(str, item["loc"])), "code": item["type"]}
+            {
+                "field": ".".join(map(str, item["loc"][1:])),
+                "message": "Field is required" if item["type"] == "missing" else "Invalid value",
+            }
             for item in error.errors()
         ]
         return problem_response(422, request.state.request_id, fields=fields)

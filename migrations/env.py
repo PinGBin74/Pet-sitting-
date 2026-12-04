@@ -61,10 +61,14 @@ async def run_async_migrations() -> None:
         poolclass=pool.NullPool,
     )
 
-    async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
-
-    await connectable.dispose()
+    # current_schema() starts a transaction before Alembic configures its own
+    # context. Own that transaction explicitly so successful DDL is committed
+    # rather than rolled back when an uncommitted connection is closed.
+    try:
+        async with connectable.begin() as connection:
+            await connection.run_sync(do_run_migrations)
+    finally:
+        await connectable.dispose()
 
 
 def run_migrations_online() -> None:

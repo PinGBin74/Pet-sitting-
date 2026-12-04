@@ -29,20 +29,20 @@ from booking.security import (
 )
 from booking.storage import RateLimitRow, RefreshTokenRow, UserRow, get_session
 
-router = APIRouter(tags=["authentication"])
+router = APIRouter(tags=["auth"])
 SessionDep = Annotated[Session, Depends(get_session)]
 _BEARER = HTTPBearer(auto_error=False)
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_BEARER)]
-TOKEN_ISSUE_LIMIT = (10, 60)
-_COOKIE_PATH = "/v1/auth/refresh"
+TOKEN_ISSUE_LIMIT = (5, 60)
+_COOKIE_PATH = "/v1/auth"
 _INVALID_CREDENTIALS = "Invalid email or password"
 
 
 class Registration(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: EmailStr
-    display_name: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=8, max_length=1024)
+    email: EmailStr = Field(max_length=254)
+    display_name: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=8, max_length=128, json_schema_extra={"writeOnly": True})
 
     @field_validator("display_name")
     @classmethod
@@ -56,7 +56,7 @@ class Registration(BaseModel):
 class Login(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: EmailStr
-    password: str = Field(min_length=1, max_length=1024)
+    password: str = Field(json_schema_extra={"writeOnly": True})
 
 
 class UserResponse(BaseModel):
@@ -157,7 +157,7 @@ def rate_limit(scope: str, maximum: int, window_seconds: int) -> Callable[..., N
     return check
 
 
-@router.post("/v1/users", status_code=201, response_model=UserResponse)
+@router.post("/v1/users", status_code=201, response_model=UserResponse, operation_id="registerUser")
 def register(body: Registration, response: Response, session: SessionDep) -> UserResponse:
     user = UserRow(
         id=str(uuid4()),
@@ -212,6 +212,7 @@ def _issue_session(
 @router.post(
     "/v1/auth/token",
     response_model=TokenResponse,
+    operation_id="issueToken",
     dependencies=[Depends(rate_limit("auth:token", *TOKEN_ISSUE_LIMIT))],
 )
 def token(body: Login, request: Request, response: Response, session: SessionDep) -> TokenResponse:
@@ -224,7 +225,7 @@ def token(body: Login, request: Request, response: Response, session: SessionDep
     return _issue_session(user, request, response, session)
 
 
-@router.post("/v1/auth/refresh", response_model=TokenResponse)
+@router.post("/v1/auth/refresh", response_model=TokenResponse, operation_id="refreshToken")
 def refresh(request: Request, response: Response, session: SessionDep) -> TokenResponse:
     raw_refresh = request.cookies.get("refresh_token")
     if not raw_refresh or len(raw_refresh) > 256:
@@ -255,7 +256,7 @@ def refresh(request: Request, response: Response, session: SessionDep) -> TokenR
     return _issue_session(user, request, response, session)
 
 
-@router.post("/v1/auth/logout", status_code=204)
+@router.post("/v1/auth/logout", status_code=204, operation_id="logout")
 def logout(
     response: Response,
     session: SessionDep,
