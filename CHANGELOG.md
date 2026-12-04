@@ -4,6 +4,13 @@
 
 ## [Не выпущено]
 
+### Добавлено (ЛР 4Б: частота и заголовки)
+
+- `src/booking/api/headers.py`: заголовки защиты в каждом ответе, включая `500` и ответы CORS — `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Cache-Control: no-store`, `Content-Security-Policy`
+- CORS по перечню источников из `CORS_ALLOWED_ORIGINS` (по умолчанию клиент ЛР 8 на `http://localhost:5173`); `*` и адреса без схемы отвергаются при запуске; методы и заголовки — только из контракта
+- `src/booking/api/rate_limit.py`: ограничение частоты по источнику в скользящем окне, `429` с `Retry-After`; на `POST /v1/bookings` — 30 запросов в минуту; предел на выдачу маркера (5 в минуту) готов для `POST /v1/auth/token`
+- Описание API (`/docs`, `/redoc`, `/openapi.json`) открыто только в среде `development`
+
 ## [0.9.2] — 2026-12-04
 
 ### Удалено

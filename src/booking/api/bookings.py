@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from booking.api.dependencies import get_create_booking
+from booking.api.rate_limit import BOOKING_CREATE_LIMIT, rate_limit
 from booking.domain.booking import (
     Booking,
     BookingError,
@@ -67,7 +68,12 @@ class BookingResponse(BaseModel):
         )
 
 
-@router.post("", status_code=status.HTTP_201_CREATED, response_model=BookingResponse)
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    response_model=BookingResponse,
+    dependencies=[Depends(rate_limit("bookings:create", *BOOKING_CREATE_LIMIT))],
+)
 async def create_booking(
     payload: CreateBookingRequest,
     create: Annotated[CreateBooking, Depends(get_create_booking)],
