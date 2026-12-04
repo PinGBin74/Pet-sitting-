@@ -5,10 +5,13 @@ message that names the variable, instead of failing later on the first request.
 """
 
 from functools import lru_cache
+from secrets import token_urlsafe
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, ValidationError, field_validator
+from pydantic import Field, PostgresDsn, SecretStr, ValidationError, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEVELOPMENT_JWT_SECRET = token_urlsafe(48)
 
 type LogLevel = Literal["debug", "info", "warning", "error"]
 type Environment = Literal["development", "test", "production"]
@@ -45,6 +48,20 @@ class Settings(BaseSettings):
             if origin == "*" or not origin.startswith(("http://", "https://")):
                 raise ValueError("list explicit origins like https://host:port, not '*'")
         return origins
+
+    jwt_secret: SecretStr = Field(
+        default=SecretStr(_DEVELOPMENT_JWT_SECRET), repr=False, validate_default=True
+    )
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def _jwt_secret(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
+        secret = value.get_secret_value()
+        if len(secret) < 32:
+            raise ValueError("JWT_SECRET must contain at least 32 characters")
+        if info.data.get("environment") == "production" and secret == _DEVELOPMENT_JWT_SECRET:
+            raise ValueError("JWT_SECRET must be explicitly configured in production")
+        return value
 
     @field_validator("log_level", "environment", mode="before")
     @classmethod

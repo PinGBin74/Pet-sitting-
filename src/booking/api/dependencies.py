@@ -16,7 +16,28 @@ from booking.adapters.logging_notifier import LoggingNotifier
 from booking.adapters.postgres_booking_repository import PostgresBookingRepository
 from booking.adapters.postgres_host_directory import PostgresHostDirectory
 from booking.adapters.postgres_pet_catalog import PostgresPetCatalog
-from booking.adapters.system_clock import SystemClock
+from booking.adapters.sql_booking import (
+    DeferredNotifier as DeferredNotifier,
+)
+from booking.adapters.sql_booking import (
+    SqlBookings as SqlBookings,
+)
+from booking.adapters.sql_booking import (
+    SqlHosts as SqlHosts,
+)
+from booking.adapters.sql_booking import (
+    SqlPets as SqlPets,
+)
+from booking.adapters.sql_booking import (
+    restore as restore,
+)
+from booking.adapters.sql_booking import (
+    save_state as save_state,
+)
+from booking.adapters.sql_booking import (
+    snapshot_json as snapshot_json,
+)
+from booking.adapters.system_clock import SystemClock as SystemClock
 from booking.config import Settings, get_settings
 from booking.services.create_booking import CreateBooking
 

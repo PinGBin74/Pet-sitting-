@@ -11,8 +11,9 @@ from uuid import uuid4
 
 import structlog
 from starlette.datastructures import Headers, MutableHeaders
-from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from booking.api.errors import problem_response
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
@@ -39,6 +40,7 @@ class RequestIdMiddleware:
             await self.app(scope, receive, send)
             return
         request_id = resolve_request_id(Headers(scope=scope).get(REQUEST_ID_HEADER))
+        scope.setdefault("state", {})["request_id"] = request_id
         status_code = 500
         response_started = False
         started_at = time.perf_counter()
@@ -62,9 +64,9 @@ class RequestIdMiddleware:
                     raise
                 # Answer here, not in Starlette's outer error handler: that one
                 # would send the 500 without the identifier.
-                response = JSONResponse(
-                    {"detail": "Internal Server Error"},
-                    status_code=500,
+                response = problem_response(
+                    500,
+                    request_id,
                     headers={REQUEST_ID_HEADER: request_id},
                 )
                 await response(scope, receive, send)
