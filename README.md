@@ -36,16 +36,29 @@ docker compose up -d --build
 curl http://localhost:8080/health          # {"status":"ok"}
 ```
 
+Служба `migrate` применяет миграции и завершается, `api` стартует только после неё.
 Остановить: `docker compose down`. Данные базы хранятся в томе и переживают перезапуск.
+
+Данные для разработки (пользователи, хост, питомец) — из `seeds/`; загрузку можно
+повторять, дубликатов не будет:
+
+```bash
+cat seeds/*.sql | docker compose exec -T db psql -U petsitting -d petsitting
+```
+
+В PowerShell: `Get-Content seeds\*.sql | docker compose exec -T db psql -U petsitting -d petsitting`.
 
 ### Локально, для разработки
 
-Сервису нужна база на порту 5432 этой машины. По умолчанию порт базы наружу не открыт: в `compose.yaml` у службы `db` раскомментируйте блок `ports`. Если порт 5432 занят (например, установлен свой PostgreSQL), замените левую часть, например `"127.0.0.1:5433:5432"`, и тот же порт укажите в `DATABASE_URL` в `.env`.
+Порт базы наружу по умолчанию не открыт. Для запуска сервиса через `uv run` база
+поднимается с файлом `compose.db-port.yaml` — он открывает её на `127.0.0.1:5433`
+(этот порт и указан в `.env.example`).
 
 ```bash
 uv sync                      # поставить Python и зависимости ровно по uv.lock
 cp .env.example .env         # создать локальную конфигурацию
-docker compose up -d db      # поднять только базу данных
+docker compose -f compose.yaml -f compose.db-port.yaml up -d db   # только база
+uv run alembic upgrade head  # применить миграции
 uv run python -m booking     # запустить сервис
 ```
 
@@ -58,7 +71,10 @@ uv run pytest --cov=src/booking --cov-report=term-missing   # тесты с по
 uv run ruff format --check .                                # форматирование
 uv run ruff check .                                         # линтер
 uv run mypy src/                                            # типы
+uv run python scripts/query_plans.py                        # планы запросов на 50 000 броней
 ```
+
+Тесты хранилища и миграций поднимают PostgreSQL в контейнере сами — нужен запущенный Docker.
 
 Те же проверки выполняет конвейер на каждый запрос на слияние, порог покрытия — 70 %.
 

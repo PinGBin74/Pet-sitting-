@@ -13,9 +13,9 @@
 | ID | Требование | Приоритет | Источник | Решение | Код | Проверка | Состояние |
 |---|---|---|---|---|---|---|---|
 | `FR-01` | Профиль хоста | Must | Персона «Хост», S1 | `ADR-0006` (фото профиля) | — | — | Спроектировано |
-| `FR-02` | Проверка хоста модератором | Must | Персона «Модератор», S2 | — | — | — | Записано |
+| `FR-02` | Проверка хоста модератором | Must | Персона «Модератор», S2 | — | Схема: `hosts.status`, `hosts_rejection_has_reason` (миграция `3f9b2c1d7e40`), `PostgresHostDirectory` — только `approved` | `tests/test_postgres_booking_repository.py::test_schema_rejects_invalid_data` | Реализовано |
 | `FR-03` | Карточка питомца | Must | Персона «Владелец», S3 | — | — | — | Записано |
-| `FR-04` | Поиск свободных проверенных хостов | Must | Персона «Владелец», S4 | — | — | — | Записано |
+| `FR-04` | Поиск свободных проверенных хостов | Must | Персона «Владелец», S4 | `ADR-0007` | Хранение: `bookings_confirmed_stay_idx`, `BookingRepository.confirmed_periods`; сценарий поиска — ЛР 4Б | `tests/test_postgres_booking_repository.py::test_overlap_boundaries` | Реализовано |
 | `FR-05` | Запрос брони | Must | Персона «Владелец», S5 | `ADR-0005` (К-1) | `src/booking/services/create_booking.py`, `src/booking/domain/booking/`, `src/booking/api/bookings.py` | `tests/services/test_create_booking.py`, `tests/test_bookings_api.py` | Проверено |
 | `FR-06` | Решение хоста по запросу | Must | Персона «Хост», S6 | `ADR-0003`, `ADR-0005` | — | — | Спроектировано |
 | `FR-07` | Фотоотчёт хоста | Must | Персона «Хост», S7 | `ADR-0006` | — | — | Спроектировано |
@@ -33,7 +33,7 @@
 | `NFR-01` | 95 % запросов поиска ≤ 300 мс | Should | Пользователь (владелец) | `ADR-0003` | — | — | Спроектировано |
 | `NFR-02` | Вход для операций, доступ только к своему, `404` на чужое | Must | Пользователь, оператор | `ADR-0004` | — | — | Спроектировано |
 | `NFR-03` | Журнал JSON с идентификатором запроса | Should | Эксплуатация | — | `src/booking/logging.py`, `src/booking/api/middleware.py` | `tests/test_logging.py`, `tests/test_request_id.py` | Проверено |
-| `NFR-04` | Данные сохраняются при перезапуске; готовность ≤ 30 с | Must | Эксплуатация | `ADR-0003`, `ADR-0006` | — | — | Спроектировано |
+| `NFR-04` | Данные сохраняются при перезапуске; готовность ≤ 30 с | Must | Эксплуатация | `ADR-0003`, `ADR-0006`, `ADR-0007` | `compose.yaml` (том `pgdata`, служба `migrate`), `migrations/`, `src/booking/adapters/postgres_*.py` | `tests/test_postgres_booking_repository.py`, `tests/test_migrations.py`; перезапуск `docker compose down` / `up` — бронь на месте | Реализовано |
 | `NFR-05` | Тесты ≤ 60 с, покрытие ≥ 70 %, установка ≤ 5 команд | Should | Разработка | `ADR-0003` | — | — | Спроектировано |
 | `NFR-06` | Фото: JPEG и PNG до 10 МБ, доступ сторонам брони | Must | Пользователь (владелец, хост) | `ADR-0006` | — | — | Спроектировано |
 

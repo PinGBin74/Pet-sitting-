@@ -3,7 +3,7 @@ erDiagram
         uuid id PK "Идентификатор"
         text email UK "Электронная почта (логин)"
         text display_name "Имя пользователя"
-        text role "Роль (visitor / admin)"
+        text role "Роль (user / moderator)"
         timestamptz created_at "Дата создания"
     }
 
@@ -20,7 +20,7 @@ erDiagram
 
     HOSTS {
         uuid id PK "Идентификатор"
-        uuid user_id FK "Ссылка на пользователя"
+        uuid user_id FK, UK "Ссылка на пользователя"
         text district "Район"
         int price_per_night "Цена за сутки (руб.)"
         int capacity "Вместимость (питомцев)"
@@ -34,8 +34,8 @@ erDiagram
         uuid host_id FK "Ссылка на хоста"
         uuid owner_id FK "Ссылка на владельца"
         uuid pet_id FK "Ссылка на питомца"
-        timestamptz starts_at "Дата заезда"
-        timestamptz ends_at "Дата выезда"
+        date check_in "Дата заезда"
+        date check_out "Дата выезда (не входит в период)"
         text status "Статус (requested / confirmed / declined / cancelled / expired)"
         jsonb pet_snapshot "Снимок карточки питомца"
         text cancel_reason "Причина отмены"
@@ -50,9 +50,17 @@ erDiagram
         timestamptz created_at "Дата создания"
     }
 
+    REPORT_PHOTOS {
+        uuid id PK "Идентификатор"
+        uuid report_id FK "Ссылка на отчёт"
+        text file_path "Путь к файлу на томе (ADR-0006)"
+        text content_type "Тип изображения"
+        timestamptz created_at "Дата загрузки"
+    }
+
     REVIEWS {
         uuid id PK "Идентификатор"
-        uuid booking_id FK "Ссылка на бронь"
+        uuid booking_id FK, UK "Ссылка на бронь"
         int rating "Оценка (1-5)"
         text content "Текст отзыва"
         timestamptz created_at "Дата создания"
@@ -64,4 +72,5 @@ erDiagram
     HOSTS ||--o{ BOOKINGS : "принимает"
     PETS ||--o{ BOOKINGS : "участвует"
     BOOKINGS ||--o{ REPORTS : "имеет"
+    REPORTS ||--o{ REPORT_PHOTOS : "содержит"
     BOOKINGS ||--o| REVIEWS : "имеет"

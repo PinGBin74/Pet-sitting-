@@ -2,12 +2,14 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 
 from booking.adapters.postgres_booking_repository import PostgresBookingRepository
 from booking.domain.booking import (
     Booking,
-    Participant,
+    HostNotFoundError,
+    PetNotFoundError,
     PetSnapshot,
     Species,
     StayPeriod,
@@ -16,7 +18,6 @@ from booking.domain.booking import (
 OWNER_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1")
 HOST_ID = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1")
 PET_ID = UUID("cccccccc-cccc-cccc-cccc-ccccccccccc1")
-PARTICIPANT_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
 PET = PetSnapshot(
     pet_id=PET_ID,
     species=Species.DOG,
@@ -58,23 +59,11 @@ async def test_booking_is_stored_and_read_back(seeded) -> None:
     assert found.host_id == HOST_ID
     assert found.period == booking.period
     assert found.pet == booking.pet
-    assert found.participants == ()
-
-
-async def test_participants_are_stored_and_read(seeded) -> None:
-    repo = PostgresBookingRepository(seeded)
-    participant = Participant(user_id=PARTICIPANT_ID)
-    booking = _booking(1).add_participant(participant, capacity=5)
-
-    await repo.add(booking)
-    found = await repo.get(booking.id)
-
-    assert found is not None
-    assert found.participants == (participant,)
+    assert found.stored_status is booking.stored_status
 
 
 async def test_touching_intervals_are_allowed(seeded) -> None:
-    """Полуоткрытый интервал '[)' в базе совпадает с AC-04.3 и TimeRange.overlaps."""
+    """Touching periods (check-out = next check-in) are stored side by side (AC-04.3)."""
     repo = PostgresBookingRepository(seeded)
     b1 = _booking(1, start_day=1, nights=3)
     b2 = _booking(2, start_day=4, nights=2)
@@ -84,22 +73,74 @@ async def test_touching_intervals_are_allowed(seeded) -> None:
     assert await repo.get(b2.id) is not None
 
 
-async def test_cancelled_booking_does_not_block(seeded) -> None:
-    """Ограничение частичное: WHERE status = 'confirmed'."""
+async def test_overlapping_confirmed_bookings_are_allowed_by_the_database(seeded) -> None:
+    """Capacity may be above 1 (seed host: 2), so the database does not forbid
+    overlaps; the capacity rule belongs to the scenario (ADR-0005)."""
     repo = PostgresBookingRepository(seeded)
-    booking1 = _booking(1, start_day=1, nights=3)
-    await repo.add(booking1)
-    # Отменяем первую бронь
+    first, second = _booking(1, start_day=1, nights=3), _booking(2, start_day=2, nights=2)
+    await repo.add(first)
+    await repo.add(second)
     await seeded.execute(
-        "UPDATE bookings SET status = 'cancelled', cancel_reason = 'test' WHERE id = $1",
-        booking1.id,
+        "UPDATE bookings SET status = 'confirmed' WHERE id = ANY($1::uuid[])",
+        [first.id, second.id],
     )
 
-    # Вторая бронь на те же даты должна пройти
-    booking2 = _booking(2, start_day=2, nights=2)
-    await repo.add(booking2)
+    periods = await repo.confirmed_periods(HOST_ID, first.period)
 
-    assert await repo.get(booking2.id) is not None
+    assert sorted(periods, key=lambda p: p.check_in) == [first.period, second.period]
+
+
+@pytest.mark.parametrize(
+    ("host_id", "pet_owner_id", "expected"),
+    [
+        (UUID("bbbbbbbb-bbbb-bbbb-bbbb-000000000000"), OWNER_ID, HostNotFoundError),
+        (HOST_ID, UUID("aaaaaaaa-aaaa-aaaa-aaaa-000000000000"), PetNotFoundError),
+    ],
+    ids=["missing host", "missing owner"],
+)
+async def test_database_error_does_not_leak_out(
+    seeded, host_id: UUID, pet_owner_id: UUID, expected: type[Exception]
+) -> None:
+    """A foreign key violation becomes a domain error; asyncpg stays inside."""
+    repo = PostgresBookingRepository(seeded)
+    booking = Booking.request(
+        booking_id=uuid4(),
+        owner_id=pet_owner_id,
+        host_id=host_id,
+        pet=PET,
+        period=StayPeriod(check_in=date(2026, 12, 1), check_out=date(2026, 12, 2)),
+        now=datetime(2026, 11, 1, tzinfo=UTC),
+    )
+
+    with pytest.raises(expected) as raised:
+        await repo.add(booking)
+
+    assert not isinstance(raised.value.__cause__, asyncpg.PostgresError)
+    assert raised.value.__suppress_context__
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE hosts SET price_per_night = 0",
+        "UPDATE hosts SET district = '   '",
+        "UPDATE hosts SET status = 'rejected', rejection_reason = NULL",
+        "UPDATE pets SET breed = ''",
+        "UPDATE users SET role = 'admin'",
+    ],
+    ids=[
+        "price must be positive (И-6)",
+        "district must not be blank (И-7)",
+        "rejection needs a reason (И-8)",
+        "breed must not be blank",
+        "only user and moderator roles",
+    ],
+)
+async def test_schema_rejects_invalid_data(seeded, statement: str) -> None:
+    # The savepoint rolls back on the error; the outer test transaction survives.
+    with pytest.raises(asyncpg.CheckViolationError):
+        async with seeded.transaction():
+            await seeded.execute(statement)
 
 
 async def test_confirmed_periods_returns_only_confirmed(seeded) -> None:
@@ -159,3 +200,15 @@ async def test_overlap_boundaries(seeded, start_day: int, nights: int, conflicts
     assert len(found) == conflicts, (
         f"probe {probe.period} vs base {base.period}: expected {conflicts}, got {found}"
     )
+
+
+async def test_stay_is_stored_as_dates(seeded) -> None:
+    """Expand-then-contract finished in 0.9.2: the stay is two dates, no timestamps."""
+    repo = PostgresBookingRepository(seeded)
+    booking = _booking(1, start_day=10, nights=2)
+
+    await repo.add(booking)
+    row = await seeded.fetchrow("SELECT * FROM bookings WHERE id = $1", booking.id)
+
+    assert (row["check_in"], row["check_out"]) == (date(2026, 12, 10), date(2026, 12, 12))
+    assert "starts_at" not in set(row.keys())
