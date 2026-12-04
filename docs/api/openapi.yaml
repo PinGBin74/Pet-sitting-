@@ -57,7 +57,7 @@ paths:
             schema: { $ref: '#/components/schemas/UserCreate' }
             example:
               email: anna@example.com
-              password: correct-horse-42
+              password: "example_password_for_docs_only"
               display_name: Анна
       responses:
         '201':
@@ -102,7 +102,7 @@ paths:
             schema: { $ref: '#/components/schemas/Credentials' }
             example:
               email: anna@example.com
-              password: correct-horse-42
+              password: "example_password_for_docs_only"
       responses:
         '200':
           description: Вход выполнен
@@ -112,7 +112,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AccessToken' }
               example:
-                access_token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIuLi4ifQ.c2lnbg
+                access_token: "fake_access_token_for_docs_only"
                 token_type: bearer
                 expires_in: 900
         '401':
@@ -142,7 +142,8 @@ paths:
           in: cookie
           required: true
           schema: { type: string }
-          example: 4c1d1f0e9b2a47e3a6b5d8c7e0f1a2b3
+          example: "fake_refresh_token_for_docs_only"
+
       responses:
         '200':
           description: Новая пара маркеров
@@ -152,7 +153,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AccessToken' }
               example:
-                access_token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIuLi4ifQ.c2lnbg
+                access_token: "fake_access_token_for_docs_only"
                 token_type: bearer
                 expires_in: 900
         '401':
@@ -934,7 +935,7 @@ components:
     RefreshCookie:
       description: '`refresh_token=…; HttpOnly; Secure; SameSite=Strict; Path=/v1/auth`'
       schema: { type: string }
-      example: refresh_token=4c1d1f0e9b2a47e3a6b5d8c7e0f1a2b3; HttpOnly; Secure; SameSite=Strict; Path=/v1/auth
+      example: 'refresh_token=fake_refresh_token_for_docs_only; HttpOnly; Secure; SameSite=Strict; Path=/v1/auth'
 
   parameters:
     HostId:
@@ -975,7 +976,7 @@ components:
       required: false
       description: Значение `next_cursor` из предыдущей страницы; клиент его не разбирает
       schema: { type: string }
-      example: eyJjaGVja19pbiI6IjIwMjYtMTItMjAifQ
+      example: "fake_cursor_for_docs_only"
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -1147,7 +1148,7 @@ components:
             requested_at: '2026-12-04T09:00:00Z'
             expires_at: '2026-12-06T09:00:00Z'
             counterpart_contact: null
-        next_cursor: eyJjaGVja19pbiI6IjIwMjYtMTItMjAifQ
+        next_cursor: "fake_cursor_for_docs_only"
     ReportsPage:
       value:
         items:
