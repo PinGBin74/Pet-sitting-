@@ -1,6 +1,8 @@
 """Capacity rule: confirmed stays per night never exceed capacity (FR-06)."""
 
 from datetime import date
+from itertools import combinations_with_replacement
+from time import perf_counter
 
 import pytest
 
@@ -36,3 +38,34 @@ def test_occupancy_is_counted_per_night_not_per_period() -> None:
 
     assert has_free_capacity(period(10, 14), capacity=2, confirmed=confirmed)
     assert not has_free_capacity(period(10, 14), capacity=1, confirmed=confirmed)
+
+
+def test_maximum_date_horizon_fits_search_budget() -> None:
+    """One host must not spend the public search budget walking millions of nights."""
+    request = StayPeriod(date(2026, 11, 10), date.max)
+    confirmed = [StayPeriod(date(3000, 1, 1), date(4000, 1, 1))]
+
+    started = perf_counter()
+    free = has_free_capacity(request, capacity=2, confirmed=confirmed)
+    elapsed = perf_counter() - started
+
+    assert free
+    assert elapsed < 0.3, f"One host took {elapsed:.3f}s of the 300ms search budget"
+
+
+def test_small_period_combinations_match_nightly_capacity_oracle() -> None:
+    """Exhaust all intervals, repetitions, and adjacency on a five-night calendar."""
+    periods = [period(start, end) for start in range(10, 15) for end in range(start + 1, 16)]
+    for count in range(4):
+        for confirmed in combinations_with_replacement(periods, count):
+            for request in periods:
+                for capacity in range(5):
+                    expected = all(
+                        sum(stay.includes_night(night) for stay in confirmed) < capacity
+                        for night in request.each_night()
+                    )
+                    assert has_free_capacity(request, capacity, iter(confirmed)) == expected, (
+                        request,
+                        capacity,
+                        confirmed,
+                    )

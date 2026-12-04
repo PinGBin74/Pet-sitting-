@@ -12,42 +12,42 @@
 
 | ID | Требование | Приоритет | Источник | Решение | Код | Проверка | Состояние |
 |---|---|---|---|---|---|---|---|
-| `FR-01` | Профиль хоста | Must | Персона «Хост», S1 | `ADR-0006` (фото профиля) | — | — | Спроектировано |
-| `FR-02` | Проверка хоста модератором | Must | Персона «Модератор», S2 | — | Схема: `hosts.status`, `hosts_rejection_has_reason` (миграция `3f9b2c1d7e40`), `PostgresHostDirectory` — только `approved` | `tests/test_postgres_booking_repository.py::test_schema_rejects_invalid_data` | Реализовано |
-| `FR-03` | Карточка питомца | Must | Персона «Владелец», S3 | — | — | — | Записано |
-| `FR-04` | Поиск свободных проверенных хостов | Must | Персона «Владелец», S4 | `ADR-0007` | Хранение: `bookings_confirmed_stay_idx`, `BookingRepository.confirmed_periods`; сценарий поиска — ЛР 4Б | `tests/test_postgres_booking_repository.py::test_overlap_boundaries` | Реализовано |
-| `FR-05` | Запрос брони | Must | Персона «Владелец», S5 | `ADR-0005` (К-1) | `src/booking/services/create_booking.py`, `src/booking/domain/booking/`, `src/booking/api/bookings.py` | `tests/services/test_create_booking.py`, `tests/test_bookings_api.py` | Проверено |
-| `FR-06` | Решение хоста по запросу | Must | Персона «Хост», S6 | `ADR-0003`, `ADR-0005` | — | — | Спроектировано |
+| `FR-01` | Профиль хоста | Must | Персона «Хост», S1 | `ADR-0006` (фото профиля) | `src/booking/api/catalog.py` | `tests/test_catalog.py`; фото ещё не реализовано | Частично реализовано |
+| `FR-02` | Проверка хоста модератором | Must | Персона «Модератор», S2 | `ADR-0004`, `ADR-0007` | `src/booking/api/catalog.py`; схема `hosts.status`, `hosts_rejection_has_reason` (миграция `3f9b2c1d7e40`); `PostgresHostDirectory` — только `approved` | `tests/test_catalog.py`, `tests/test_auth.py`, `tests/test_postgres_booking_repository.py::test_schema_rejects_invalid_data` | Проверено |
+| `FR-03` | Карточка питомца | Must | Персона «Владелец», S3 | — | `src/booking/api/catalog.py` | `tests/test_catalog.py`, `tests/test_bookings_api.py` | Проверено |
+| `FR-04` | Поиск свободных проверенных хостов | Must | Персона «Владелец», S4 | `ADR-0005`, `ADR-0007` | `src/booking/api/catalog.py`; хранение: `bookings_confirmed_stay_idx`, `BookingRepository.confirmed_periods` | `tests/test_catalog.py`, `tests/test_postgres_booking_repository.py::test_overlap_boundaries` | Проверено |
+| `FR-05` | Запрос брони | Must | Персона «Владелец», S5 | `ADR-0005`, `ADR-0007`, `ADR-0008` | `src/booking/services/create_booking.py`, `src/booking/api/bookings.py` | `tests/services/test_create_booking.py`, `tests/test_bookings_api.py`, `tests/test_postgres.py` | Проверено |
+| `FR-06` | Решение хоста по запросу | Must | Персона «Хост», S6 | `ADR-0003`, `ADR-0005`, `ADR-0007`, `ADR-0008` | `src/booking/api/bookings.py` | `tests/test_bookings_api.py`, `tests/test_postgres.py` | Проверено |
 | `FR-07` | Фотоотчёт хоста | Must | Персона «Хост», S7 | `ADR-0006` | — | — | Спроектировано |
 | `FR-08` | Просмотр отчётов владельцем | Must | Персона «Владелец», S8 | `ADR-0006` | — | — | Спроектировано |
-| `FR-09` | Отмена брони владельцем | Must | Персона «Владелец», S9 | — | — | — | Записано |
+| `FR-09` | Отмена брони владельцем | Must | Персона «Владелец», S9 | `ADR-0008` | `src/booking/api/bookings.py` | `tests/test_bookings_api.py` | Проверено |
 | `FR-10` | Отзыв о хосте | Must | Персона «Владелец», S10 | — | — | — | Записано |
-| `FR-11` | Регистрация и вход | Must | Обратная проверка; `NFR-02` | `ADR-0004` | — | — | Спроектировано |
-| `FR-12` | Состояние заявки хоста | Should | Карта пути хоста, этап «Проверка» | — | — | — | Записано |
-| `FR-13` | Истечение запроса без ответа | Should | Агрегат `Бронь`; вопрос к сессии № 2 | — | `Booking.status_at` в `src/booking/domain/booking/booking.py` | `tests/domain/test_booking_aggregate.py` | Записано |
+| `FR-11` | Регистрация и вход | Must | Обратная проверка; `NFR-02` | `ADR-0004` | `src/booking/api/auth.py`, `src/booking/security.py` | `tests/test_auth.py`, `tests/test_auth_postgres.py` | Проверено |
+| `FR-12` | Состояние заявки хоста | Should | Карта пути хоста, этап «Проверка» | — | `src/booking/api/catalog.py` | `tests/test_catalog.py` | Проверено |
+| `FR-13` | Истечение запроса без ответа | Should | Агрегат `Бронь`; вопрос к сессии № 2 | — | `Booking.status_at`, `src/booking/api/bookings.py` | `tests/domain/test_booking_aggregate.py`, `tests/test_bookings_api.py` | Проверено |
 
 ## Требования к качеству
 
 | ID | Требование | Приоритет | Сторона | Решение | Код | Проверка | Состояние |
 |---|---|---|---|---|---|---|---|
 | `NFR-01` | 95 % запросов поиска ≤ 300 мс | Should | Пользователь (владелец) | `ADR-0003` | — | — | Спроектировано |
-| `NFR-02` | Вход для операций, доступ только к своему, `404` на чужое | Must | Пользователь, оператор | `ADR-0004` | — | — | Спроектировано |
-| `NFR-03` | Журнал JSON с идентификатором запроса | Should | Эксплуатация | — | `src/booking/logging.py`, `src/booking/api/middleware.py` | `tests/test_logging.py`, `tests/test_request_id.py` | Проверено |
-| `NFR-04` | Данные сохраняются при перезапуске; готовность ≤ 30 с | Must | Эксплуатация | `ADR-0003`, `ADR-0006`, `ADR-0007` | `compose.yaml` (том `pgdata`, служба `migrate`), `migrations/`, `src/booking/adapters/postgres_*.py` | `tests/test_postgres_booking_repository.py`, `tests/test_migrations.py`; перезапуск `docker compose down` / `up` — бронь на месте | Реализовано |
-| `NFR-05` | Тесты ≤ 60 с, покрытие ≥ 70 %, установка ≤ 5 команд | Should | Разработка | `ADR-0003` | — | — | Спроектировано |
+| `NFR-02` | Вход для операций, доступ только к своему, `404` на чужое | Must | Пользователь, оператор | `ADR-0004` | `src/booking/api/auth.py`, `catalog.py`, `bookings.py` | `tests/test_auth.py`, `tests/test_bookings_api.py`, `tests/test_catalog.py`; будущие операции фото/отзывов ещё не покрыты | Проверено для реализованного API |
+| `NFR-03` | Журнал JSON с идентификатором запроса | Should | Эксплуатация | — | `src/booking/logging.py`, `src/booking/api/middleware.py`, `src/booking/storage.py` | `tests/test_logging.py`, `tests/test_request_id.py`, `tests/test_problem_errors.py` (скрытие параметров SQL) | Проверено |
+| `NFR-04` | Данные сохраняются при перезапуске; готовность ≤ 30 с | Must | Эксплуатация | `ADR-0003`, `ADR-0006`, `ADR-0007`, `ADR-0008` | `compose.yaml` (том `pgdata`, служба `migrate`), `migrations/`, `src/booking/adapters/postgres_*.py`, `src/booking/storage.py` | `tests/test_postgres_booking_repository.py`, `tests/test_migrations.py`, `tests/test_storage.py`, `tests/test_postgres.py`; хранение фото ещё не покрыто | Частично проверено |
+| `NFR-05` | Тесты ≤ 60 с, покрытие ≥ 70 %, установка ≤ 5 команд | Should | Разработка | `ADR-0003` | `.github/workflows/ci.yml`, `README.md` | pytest с порогом 70 %, PostgreSQL в CI; время установки отдельно не измерено | Частично проверено |
 | `NFR-06` | Фото: JPEG и PNG до 10 МБ, доступ сторонам брони | Must | Пользователь (владелец, хост) | `ADR-0006` | — | — | Спроектировано |
 
-Колонка «Решение» заполнена по записям `docs/adr/`, которые называют требование среди движущих факторов. Исключение — `FR-11`: требование добавлено позже записи, а `ADR-0004` о проверке подлинности ссылается на `NFR-02`; при следующей правке записи стоит добавить ссылку на `FR-11`. `ADR-0005` пока «в работе»: `FR-05` останется в состоянии «Записано», пока запись не принята.
+Состояния кода и проверок отражают фактическую реализацию. Статус принятия предложенных ADR командой учитывается отдельно в указателе `docs/adr/README.md`. Частичные состояния уточняют оставшиеся части требования и не означают готовность всего проекта.
 
-## Критерии приёмки, не покрытые проверками
+## Дополнительные критерии приёмки
 
-Ниже — критерии, которые легче всего потерять, с местом, где появится проверка. В ЛР 3Б покрыты `AC-04.4` (`tests/domain/test_stay_period.py`, `tests/domain/test_capacity.py`) и `AC-13.2` (`tests/domain/test_booking_aggregate.py`).
+В ЛР 3Б покрыты `AC-04.4` и `AC-13.2`. Задачи Антона добавляют проверки повторов и конкурентных запросов на PostgreSQL.
 
-| Критерий | Требование | Когда появится проверка |
+| Критерий | Требование | Проверка |
 |---|---|---|
-| `AC-05.5` повторная отправка запроса | `FR-05` | ЛР 4Б: идемпотентность запроса брони |
-| `AC-06.5` одновременное подтверждение | `FR-06` | ЛР 4А–5: тест с двумя параллельными подтверждениями |
-| `AC-09.3` отмена накануне и в день заезда | `FR-09` | ЛР 3Б: тест с подставными часами |
+| `AC-05.5` повторная отправка запроса | `FR-05` | `tests/test_bookings_api.py`, `tests/test_postgres.py`: повторы и конкурентный одинаковый ключ |
+| `AC-06.5` одновременное подтверждение | `FR-06` | `tests/test_postgres.py`: два параллельных подтверждения, одно место |
+| `AC-09.3` отмена накануне и в день заезда | `FR-09` | `tests/test_bookings_api.py`: будущий заезд и день заезда |
 
 ## Обратная проверка: что в системе не следует из требований
 

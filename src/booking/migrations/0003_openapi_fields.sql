@@ -1,0 +1,4 @@
+ALTER TABLE hosts ADD COLUMN about TEXT NOT NULL DEFAULT '';
+ALTER TABLE hosts ADD COLUMN decided_at TIMESTAMP;
+ALTER TABLE idempotency_keys ADD COLUMN created_at TIMESTAMP;
+UPDATE idempotency_keys SET created_at = CURRENT_TIMESTAMP;

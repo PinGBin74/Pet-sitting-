@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from booking.api.dependencies import get_create_booking
+from booking.api.auth import CurrentUser, current_user
 from booking.api.rate_limit import BOOKING_CREATE_LIMIT, RateLimited, RateLimiter
 
 
@@ -87,9 +87,10 @@ def test_retry_after_is_at_least_one_second() -> None:
 def test_booking_requests_over_the_limit_get_429(client: TestClient) -> None:
     limit, _ = BOOKING_CREATE_LIMIT
     # No database here: the scenario is never reached, the body is invalid.
-    client.app.dependency_overrides[get_create_booking] = lambda: None  # type: ignore[attr-defined]
+    client.app.dependency_overrides[current_user] = lambda: CurrentUser(  # type: ignore[attr-defined]
+        id=str(uuid4()), role="user"
+    )
     body = {
-        "owner_id": str(uuid4()),
         "host_id": str(uuid4()),
         "pet_id": str(uuid4()),
         "check_in": "bad",  # rejected by body validation: the limit is checked first
@@ -103,3 +104,4 @@ def test_booking_requests_over_the_limit_get_429(client: TestClient) -> None:
     assert response.status_code == 429
     assert int(response.headers["Retry-After"]) >= 1
     assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["content-type"] == "application/problem+json"

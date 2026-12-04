@@ -19,6 +19,7 @@ def make_settings(**values: object) -> Settings:
     values.setdefault("database_url", TEST_DATABASE_URL)
     values.setdefault("create_pool_on_startup", False)
     values.setdefault("log_level", "warning")
+    values.setdefault("jwt_secret", "test signing key of at least thirty-two characters")
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]
 
 

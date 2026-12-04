@@ -1,7 +1,10 @@
 """Shared fixtures: a valid environment and a clean logging setup for every test."""
 
+import logging
+import os
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Protocol
 
 import asyncpg
 import pytest
@@ -9,10 +12,10 @@ import pytest_asyncio
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from testcontainers.postgres import PostgresContainer
+from testcontainers.community.postgres import PostgresContainer
 
 from booking.app import create_app
-from booking.config import Settings
+from booking.config import Settings, get_settings
 
 TEST_DATABASE_URL = "postgresql://test:test@localhost:5432/test"
 
@@ -35,25 +38,50 @@ def client(settings: Settings) -> Iterator[TestClient]:
 
 
 @pytest.fixture(autouse=True)
-def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    monkeypatch.setenv("CREATE_POOL_ON_STARTUP", "false")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+    root = logging.getLogger()
+    for handler in [h for h in root.handlers if getattr(h, "_booking_json_handler", False)]:
+        root.removeHandler(handler)
+
+
+class TestDatabase(Protocol):
+    def get_connection_url(self) -> str: ...
+
+
+class ExistingDatabase:
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+    def get_connection_url(self) -> str:
+        return self.url
 
 
 @pytest.fixture(scope="session")
-def postgres_container() -> Iterator[PostgresContainer]:
+def postgres_container() -> Iterator[TestDatabase]:
     """Один контейнер на весь прогон: запуск занимает секунды."""
+    external_url = os.environ.get("PETSITTING_TEST_DATABASE_URL")
+    if external_url:
+        yield ExistingDatabase(external_url)
+        return
     with PostgresContainer("postgres:17-alpine", driver=None) as container:
         yield container
 
 
 @pytest.fixture(scope="session")
-def migrated_database_url(postgres_container: PostgresContainer) -> str:
+def migrated_database_url(postgres_container: TestDatabase) -> str:
     """Применяет миграции один раз; все тесты видят одну схему"""
     url = postgres_container.get_connection_url()
-    config = Config("alembic.ini")
-    config.set_main_option("script_location", "migrations")
+    project_root = Path(__file__).resolve().parent.parent
+    config = Config(str(project_root / "alembic.ini"))
+    config.set_main_option("script_location", str(project_root / "migrations"))
     # Добавляем +asyncpg для Alembic
     config.set_main_option("sqlalchemy.url", url.replace("postgresql://", "postgresql+asyncpg://"))
     command.upgrade(config, "head")

@@ -29,6 +29,7 @@ def test_values_are_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("PORT", "9000")
     monkeypatch.setenv("LOG_LEVEL", "WARNING")
     monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("JWT_SECRET", "test production key with at least 32 characters")
     monkeypatch.setenv("APP_VERSION", "1.2.3")
 
     settings = make_settings()
@@ -101,3 +102,17 @@ def test_unknown_key_in_env_file_is_rejected(tmp_path: Path) -> None:
     env_file.write_text(f"DATABASE_URL={TEST_DATABASE_URL}\nLOG_LEVL=info\n", encoding="utf-8")
     with pytest.raises(ValidationError, match="log_levl"):
         Settings(_env_file=env_file)  # type: ignore[call-arg]
+
+
+def test_production_requires_explicit_signing_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    with pytest.raises(ConfigurationError, match="JWT_SECRET"):
+        get_settings()
+
+
+def test_signing_key_is_secret_and_validated() -> None:
+    settings = make_settings(jwt_secret="a secret signing key of at least 32 characters")
+    assert "a secret signing" not in repr(settings)
+    with pytest.raises(ValueError, match="JWT_SECRET"):
+        make_settings(jwt_secret="short")

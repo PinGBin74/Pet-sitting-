@@ -2,7 +2,7 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
@@ -11,7 +11,7 @@ from booking.config import get_settings
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = None
 
@@ -31,7 +31,15 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    # A test/tenant schema may share search_path with an already migrated public
+    # schema. Pin version tracking to the actual target instead of finding a
+    # fallback schema's alembic_version and silently skipping all table creation.
+    target_schema = connection.scalar(text("SELECT current_schema()"))
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        version_table_schema=target_schema,
+    )
 
     with context.begin_transaction():
         context.run_migrations()
@@ -53,14 +61,22 @@ async def run_async_migrations() -> None:
         poolclass=pool.NullPool,
     )
 
-    async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
-
-    await connectable.dispose()
+    # current_schema() starts a transaction before Alembic configures its own
+    # context. Own that transaction explicitly so successful DDL is committed
+    # rather than rolled back when an uncommitted connection is closed.
+    try:
+        async with connectable.begin() as connection:
+            await connection.run_sync(do_run_migrations)
+    finally:
+        await connectable.dispose()
 
 
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""
+    connection = config.attributes.get("connection")
+    if connection is not None:
+        do_run_migrations(connection)
+        return
     asyncio.run(run_async_migrations())
 
 
