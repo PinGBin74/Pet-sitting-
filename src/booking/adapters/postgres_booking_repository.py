@@ -31,7 +31,7 @@ _INSERT = """
 
 _FIND_BY_ID = """
     SELECT id, host_id, owner_id, check_in, check_out, status, pet_snapshot,
-           cancel_reason, cancelled_by, created_at
+           cancel_reason, cancelled_by, created_at, decided_at, cancelled_at
       FROM bookings
      WHERE id = $1
 """
@@ -125,7 +125,7 @@ def _to_booking(row: asyncpg.Record) -> Booking:
     if row["cancelled_by"] is not None:
         cancellation = Cancellation(
             cancelled_by=row["cancelled_by"],
-            cancelled_at=row["created_at"],
+            cancelled_at=row["cancelled_at"] or row["created_at"],
             reason=row["cancel_reason"],
         )
     return Booking(
@@ -136,5 +136,6 @@ def _to_booking(row: asyncpg.Record) -> Booking:
         period=_period(row),
         status=BookingStatus(row["status"]),
         requested_at=row["created_at"],
+        decided_at=row["decided_at"],
         cancellation=cancellation,
     )
