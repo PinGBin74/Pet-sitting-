@@ -57,10 +57,14 @@ def test_workflow_uses_the_tested_secret_guard() -> None:
     assert "python3 scripts/check_secrets.py" in workflow
 
 
-@pytest.mark.parametrize("value", [
-    "example_password_for_docs_only", "fake_access_token_for_docs_only",
-    "fake_refresh_token_for_docs_only",
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "example_password_for_docs_only",
+        "fake_access_token_for_docs_only",
+        "fake_refresh_token_for_docs_only",
+    ],
+)
 def test_ci_accepts_explicit_fake_documentation_examples(tmp_path: Path, value: str) -> None:
     docs = tmp_path / "docs" / "api"
     docs.mkdir(parents=True)
@@ -73,9 +77,7 @@ def test_ci_still_rejects_literal_secrets_beside_documentation_examples(tmp_path
     docs.mkdir()
     placeholder = "example_password_for_docs_only"
     literal = "private" * 5
-    (docs / "openapi.yaml").write_text(
-        f'password: "{placeholder}"\napi_secret: "{literal}"\n'
-    )
+    (docs / "openapi.yaml").write_text(f'password: "{placeholder}"\napi_secret: "{literal}"\n')
     result = run_check(tmp_path)
     assert result.returncode == 1
     assert "openapi.yaml:2" in result.stdout
@@ -84,7 +86,8 @@ def test_ci_still_rejects_literal_secrets_beside_documentation_examples(tmp_path
 
 @pytest.mark.parametrize("name", ["production.py", "config.yaml", "docs/production.py"])
 def test_ci_does_not_allow_documentation_placeholders_in_application_code(
-    tmp_path: Path, name: str,
+    tmp_path: Path,
+    name: str,
 ) -> None:
     path = tmp_path / name
     path.parent.mkdir(parents=True, exist_ok=True)
