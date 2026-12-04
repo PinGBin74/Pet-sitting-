@@ -58,7 +58,7 @@
 
 **Без индекса:**
 
-```
+```text
 Seq Scan on bookings (actual time=0.723..3.691 rows=2 loops=1)
   Filter: ((host_id = '815ad1c0-58df-1b7b-a9c0-998e2aa8a7b4'::uuid) AND (status = 'confirmed'::text) AND (daterange(check_in, check_out, '[)'::text) && '[2026-03-10,2026-03-17)'::daterange))
   Rows Removed by Filter: 49998
@@ -71,7 +71,7 @@ Execution Time: 3.699 ms
 
 **С индексом:**
 
-```
+```text
 Index Scan using bookings_confirmed_stay_idx on bookings (actual time=0.057..0.072 rows=2 loops=1)
   Index Cond: ((host_id = '815ad1c0-58df-1b7b-a9c0-998e2aa8a7b4'::uuid) AND (daterange(check_in, check_out, '[)'::text) && '[2026-03-10,2026-03-17)'::daterange))
   Buffers: shared hit=5
@@ -87,7 +87,7 @@ Execution Time: 0.094 ms
 
 **Без индекса:**
 
-```
+```text
 Limit (actual time=1.809..1.811 rows=10 loops=1)
   Buffers: shared hit=863
   ->  Sort (actual time=1.808..1.809 rows=10 loops=1)
@@ -106,7 +106,7 @@ Execution Time: 1.833 ms
 
 **С индексом:**
 
-```
+```text
 Limit (actual time=0.036..0.038 rows=10 loops=1)
   Buffers: shared hit=13
   ->  Sort (actual time=0.036..0.036 rows=10 loops=1)
@@ -132,7 +132,7 @@ Execution Time: 0.074 ms
 
 **Без индекса:**
 
-```
+```text
 Result (actual time=0.195..0.195 rows=1 loops=1)
   Buffers: shared hit=67
   InitPlan 1
@@ -148,7 +148,7 @@ Execution Time: 0.203 ms
 
 **С индексом:**
 
-```
+```text
 Result (actual time=0.011..0.012 rows=1 loops=1)
   Buffers: shared hit=2
   InitPlan 1
