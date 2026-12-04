@@ -67,6 +67,34 @@ def test_two_requests_get_different_ids() -> None:
     assert first != second
 
 
+def test_unknown_path_still_gets_an_id() -> None:
+    stream = io.StringIO()
+    client = make_client(stream)
+
+    response = client.get("/missing")
+
+    assert response.status_code == 404
+    assert records(stream)[-1]["request_id"] == response.headers[REQUEST_ID_HEADER]
+
+
+def test_unhandled_error_returns_500_with_id_and_logs_it() -> None:
+    stream = io.StringIO()
+    client = make_client(stream)
+
+    response = client.get("/broken")
+
+    request_id = response.headers[REQUEST_ID_HEADER]
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Internal Server Error"
+    assert response.json()["request_id"] == request_id
+    assert response.headers["content-type"] == "application/problem+json"
+    failed, completed = records(stream)
+    assert failed["event"] == "request.failed"
+    assert "RuntimeError: boom" in failed["exception"]
+    assert failed["request_id"] == completed["request_id"] == request_id
+    assert completed["status"] == 500
+
+
 def test_request_id_is_not_left_in_context_after_request() -> None:
     stream = io.StringIO()
     client = make_client(stream)

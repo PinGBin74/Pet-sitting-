@@ -30,8 +30,11 @@ def test_upgrade_downgrade_upgrade(postgres_container) -> None:
 
 def test_every_migration_has_a_downgrade() -> None:
     """A migration without a rollback is a migration that cannot be undone."""
-    for path in Path("migrations/versions").glob("*.py"):
+    versions = Path(__file__).resolve().parent.parent / "migrations" / "versions"
+    for path in versions.glob("*.py"):
         text = path.read_text(encoding="utf-8")
         body = re.search(r"def downgrade\(\) -> None:(.*?)(?=\ndef |\Z)", text, re.S)
         assert body, f"{path.name}: no downgrade function"
-        assert "pass" not in body.group(1), f"{path.name}: downgrade is empty"
+        assert not re.search(r"^\s*pass\s*(?:#.*)?$", body.group(1), re.M), (
+            f"{path.name}: downgrade is empty"
+        )
