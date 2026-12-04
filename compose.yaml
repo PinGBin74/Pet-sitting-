@@ -12,6 +12,7 @@ services:
       DATABASE_URL: postgresql://petsitting:petsitting@db:5432/petsitting
       LOG_LEVEL: ${LOG_LEVEL:-info}
       ENVIRONMENT: ${ENVIRONMENT:-development}
+      JWT_SECRET: ${JWT_SECRET:-}
       PORT: 8080
     depends_on:
       migrate:
