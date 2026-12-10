@@ -3,8 +3,10 @@
 import logging
 import os
 from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Protocol
+from uuid import uuid4
 
 import asyncpg
 import pytest
@@ -12,6 +14,8 @@ import pytest_asyncio
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from testcontainers.community.postgres import PostgresContainer
 
 from booking.app import create_app
@@ -24,6 +28,7 @@ _LEVELS = ("unit", "integration", "contract")
 # A test needs PostgreSQL exactly when it asks for one of these fixtures.
 _POSTGRES_FIXTURES = {
     "postgres_container",
+    "empty_database_url",
     "migrated_database_url",
     "pool",
     "connection",
@@ -78,6 +83,10 @@ class TestDatabase(Protocol):
     def get_connection_url(self) -> str: ...
 
 
+# A fixture type, not a test class; set outside the body so it is not a protocol member.
+TestDatabase.__test__ = False  # type: ignore[attr-defined]
+
+
 class ExistingDatabase:
     def __init__(self, url: str) -> None:
         self.url = url
@@ -86,15 +95,51 @@ class ExistingDatabase:
         return self.url
 
 
+@contextmanager
+def fresh_database(server_url: str) -> Iterator[str]:
+    """A new, empty database on the same server; dropped afterwards.
+
+    Extensions such as btree_gist belong to a whole database, not to a schema, so
+    tests that share a database share them too: one test dropping the extension
+    broke the others in a parallel run (docs/testing/flaky.md). A database of its
+    own is the unit of isolation.
+    """
+    name = f"petsitting_test_{uuid4().hex[:12]}"
+    server = make_url(server_url).set(drivername="postgresql+psycopg")
+    admin = create_engine(server, isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as connection:
+            connection.exec_driver_sql(f'CREATE DATABASE "{name}"')
+        yield server.set(drivername="postgresql", database=name).render_as_string(
+            hide_password=False
+        )
+    finally:
+        with admin.connect() as connection:
+            connection.exec_driver_sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        admin.dispose()
+
+
 @pytest.fixture(scope="session")
 def postgres_container() -> Iterator[TestDatabase]:
-    """Один контейнер на весь прогон: запуск занимает секунды."""
+    """Один сервер на весь прогон, у каждого процесса прогона — своя база.
+
+    With PETSITTING_TEST_DATABASE_URL (as in CI) every pytest-xdist worker would
+    otherwise use the same database; a container of our own is private already.
+    """
     external_url = os.environ.get("PETSITTING_TEST_DATABASE_URL")
     if external_url:
-        yield ExistingDatabase(external_url)
+        with fresh_database(external_url) as url:
+            yield ExistingDatabase(url)
         return
     with PostgresContainer("postgres:17-alpine", driver=None) as container:
         yield container
+
+
+@pytest.fixture
+def empty_database_url(postgres_container: TestDatabase) -> Iterator[str]:
+    """An empty database for tests that change the whole schema, such as migrations."""
+    with fresh_database(postgres_container.get_connection_url()) as url:
+        yield url
 
 
 @pytest.fixture(scope="session")

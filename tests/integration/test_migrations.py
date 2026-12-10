@@ -22,9 +22,13 @@ def _config(database_url: str) -> Config:
     return config
 
 
-def test_upgrade_downgrade_upgrade(postgres_container) -> None:
-    """The cycle is repeated three times: some errors appear only on the second run."""
-    url = postgres_container.get_connection_url()
+def test_upgrade_downgrade_upgrade(empty_database_url: str) -> None:
+    """The cycle is repeated three times: some errors appear only on the second run.
+
+    It drops every table and the btree_gist extension, so it gets a database of its
+    own: on the shared one it broke tests running next to it (docs/testing/flaky.md).
+    """
+    url = empty_database_url
     config = _config(url)
     head = ScriptDirectory.from_config(config).get_current_head()
     expected_tables = {"users", "hosts", "pets", "bookings", "refresh_tokens", "idempotency_keys"}

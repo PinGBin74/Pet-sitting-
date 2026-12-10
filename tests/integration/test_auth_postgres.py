@@ -1,7 +1,6 @@
 """Optional PostgreSQL regression for cross-client limiter lock ordering."""
 
 import hashlib
-import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -16,14 +15,12 @@ from starlette.requests import Request
 from booking.api.auth import rate_limit
 from booking.migrate import migrate
 from booking.storage import RateLimitRow, build_engine
+from tests.conftest import TestDatabase
 
 
 @pytest.fixture
-def auth_postgres_engine() -> Iterator[Engine]:
-    url = os.environ.get("PETSITTING_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("PETSITTING_TEST_DATABASE_URL is not configured")
-    admin = build_engine(url)
+def auth_postgres_engine(postgres_container: TestDatabase) -> Iterator[Engine]:
+    admin = build_engine(postgres_container.get_connection_url())
     schema = f"petsitting_auth_test_{uuid4().hex}"
     with admin.begin() as connection:
         connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')

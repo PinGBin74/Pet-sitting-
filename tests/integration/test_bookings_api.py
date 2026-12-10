@@ -157,10 +157,15 @@ def test_no_mass_assignment(context: dict[str, Any], field: str) -> None:
     assert response.status_code == 422
 
 
+IN_A_MONTH = date.today() + timedelta(days=30)
+
+
 @pytest.mark.parametrize(
     ("changes", "status_code"),
     [
-        ({"check_in": "2026-12-12", "check_out": "2026-12-12"}, 422),
+        # Relative to today: a fixed "2026-12-12" turned into a past check-in after that
+        # day and kept passing for the wrong reason (docs/testing/flaky.md).
+        ({"check_in": str(IN_A_MONTH), "check_out": str(IN_A_MONTH)}, 422),
         ({"check_in": "2000-01-01"}, 422),
         ({"owner_id": str(uuid4())}, 422),
         ({"pet_id": str(uuid4())}, 404),
