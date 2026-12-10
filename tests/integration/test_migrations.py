@@ -11,7 +11,7 @@ from booking.storage import build_engine
 
 
 def _config(database_url: str) -> Config:
-    project_root = Path(__file__).resolve().parent.parent
+    project_root = Path(__file__).resolve().parents[2]
     config = Config(str(project_root / "alembic.ini"))
     config.set_main_option("script_location", str(project_root / "migrations"))
     # asyncpg, not psycopg: the project uses asyncpg everywhere
@@ -58,7 +58,7 @@ def test_upgrade_downgrade_upgrade(postgres_container) -> None:
 
 def test_every_migration_has_a_downgrade() -> None:
     """A migration without a rollback is a migration that cannot be undone."""
-    versions = Path(__file__).resolve().parent.parent / "migrations" / "versions"
+    versions = Path(__file__).resolve().parents[2] / "migrations" / "versions"
     for path in versions.glob("*.py"):
         text = path.read_text(encoding="utf-8")
         body = re.search(r"def downgrade\(\) -> None:(.*?)(?=\ndef |\Z)", text, re.S)

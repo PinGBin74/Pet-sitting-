@@ -31,7 +31,7 @@ from booking.storage import (
 
 
 def migration_head() -> str:
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parents[2]
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "migrations"))
     head = ScriptDirectory.from_config(config).get_current_head()

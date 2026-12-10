@@ -107,8 +107,13 @@ jobs:
       - name: Type check
         run: uv run mypy src/
 
-      - name: Tests
-        run: uv run pytest --cov=src/booking --cov-report=term-missing --cov-fail-under=70
+      # Coverage is measured on the fast tests only: integration tests would hide
+      # rules that no unit test checks (ЛР 5). Branches, not lines: pyproject.toml.
+      - name: Unit tests, branch coverage at least 70 %
+        run: uv run pytest tests/unit --cov --cov-report=term-missing --cov-fail-under=70
+
+      - name: Integration and contract tests
+        run: uv run pytest tests/integration tests/contract
       
       - name: No string concatenation in SQL
         run: |
@@ -151,7 +156,7 @@ jobs:
         run: uv sync --frozen
 
       - name: Specification matches the implementation
-        run: uv run pytest tests/test_openapi_coverage.py tests/test_openapi_errors.py -q
+        run: uv run pytest tests/contract -q
 
       - name: Start the service
         run: |

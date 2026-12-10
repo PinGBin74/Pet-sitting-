@@ -19,6 +19,28 @@ from booking.config import Settings, get_settings
 
 TEST_DATABASE_URL = "postgresql://test:test@localhost:5432/test"
 
+# The level of a test is the folder it lives in (docs/testing/strategy.md).
+_LEVELS = ("unit", "integration", "contract")
+# A test needs PostgreSQL exactly when it asks for one of these fixtures.
+_POSTGRES_FIXTURES = {
+    "postgres_container",
+    "migrated_database_url",
+    "pool",
+    "connection",
+    "seeded",
+    "postgres_engine",
+}
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    root = Path(__file__).resolve().parent
+    for item in items:
+        level = item.path.resolve().relative_to(root).parts[0]
+        assert level in _LEVELS, f"{item.nodeid}: a test belongs in tests/<level>/"
+        item.add_marker(level)
+        if _POSTGRES_FIXTURES.intersection(getattr(item, "fixturenames", ())):
+            item.add_marker("postgres")
+
 
 @pytest.fixture
 def settings() -> Settings:
