@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 from booking.api.auth import current_user, optional_current_user
 from booking.storage import HostRow
 from tests.contract_helpers import validate_response
-from tests.test_catalog import catalog as catalog
-from tests.test_catalog import host_body, pet_body
+from tests.integration.test_catalog import catalog as catalog
+from tests.integration.test_catalog import host_body, pet_body
 
 
 def search_params() -> dict[str, str]:

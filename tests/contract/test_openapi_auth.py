@@ -3,8 +3,8 @@
 from fastapi.testclient import TestClient
 
 from tests.contract_helpers import validate_response
-from tests.test_auth import PASSWORD, register
-from tests.test_auth import auth_client as auth_client
+from tests.integration.test_auth import PASSWORD, register
+from tests.integration.test_auth import auth_client as auth_client
 
 
 def test_registration_and_session_lifecycle_follow_openapi(auth_client: TestClient) -> None:

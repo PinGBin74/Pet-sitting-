@@ -77,7 +77,9 @@ uv run python -m booking     # запустить сервис
 ### Тесты и проверки
 
 ```bash
-uv run pytest --cov=src/booking --cov-report=term-missing   # тесты с покрытием
+uv run pytest tests/unit --cov                              # быстрый прогон, ~5 с: модульные тесты и покрытие по ветвям
+uv run pytest -m "not postgres"                             # всё, что не требует Docker
+uv run pytest                                               # весь набор
 uv run ruff format --check .                                # форматирование
 uv run ruff check .                                         # линтер
 uv run mypy src/                                            # типы
@@ -86,12 +88,14 @@ uv run python scripts/query_plans.py                        # планы зап�
 
 Тесты хранилища и миграций поднимают PostgreSQL в контейнере сами — нужен запущенный Docker.
 
-Те же проверки выполняет конвейер на каждый запрос на слияние, порог покрытия — 70 %.
+Те же проверки выполняет конвейер на каждый запрос на слияние. Порог покрытия — 70 % по ветвям, замеряется на модульных тестах.
+
+Тесты разложены по уровням: `tests/unit` — правила без внешних систем, `tests/integration` — хранилище и API с базой, `tests/contract` — соответствие `docs/api/openapi.yaml`. Пометки уровней ставятся по каталогу, пометка `postgres` — по фикстурам (`tests/conftest.py`).
 
 Интеграционные тесты запускаются отдельно на PostgreSQL:
 
 ```bash
-PETSITTING_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/test_postgres.py tests/test_auth_postgres.py
+PETSITTING_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_postgres.py tests/integration/test_auth_postgres.py
 ```
 
 Укажите отдельную тестовую базу: тесты создают и удаляют собственные временные схемы, пользователь БД должен иметь это право. Без переменной они пропускаются. В CI PostgreSQL запускается как служба и эти тесты выполняются обязательно.

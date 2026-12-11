@@ -26,7 +26,7 @@ from booking.storage import Base, RefreshTokenRow, UserRow, build_engine
 SECRET = "test signing key of at least thirty-two characters"
 PASSWORD = "eight123"
 CONTRACT = yaml.safe_load(
-    (Path(__file__).resolve().parent.parent / "docs/api/openapi.yaml").read_text(encoding="utf-8")
+    (Path(__file__).resolve().parents[2] / "docs/api/openapi.yaml").read_text(encoding="utf-8")
 )
 
 
