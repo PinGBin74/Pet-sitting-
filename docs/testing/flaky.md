@@ -16,7 +16,7 @@
 
 | Где | Почему не хрупкое |
 |---|---|
-| Фиксированные даты 2026 года в `tests/unit/domain`, `tests/unit/services`, `tests/unit/adapters`, `tests/integration/test_postgres_booking_repository.py` | Время передаётся явно (`now=…`, подставные часы `FixedClock`), системные часы не читаются — тест не зависит от того, когда запущен |
+| Фиксированные даты 2026 года в `tests/unit/domain`, `tests/unit/services`, `tests/unit/adapters`, `tests/integration/test_postgres_booking_repository.py` | Время передаётся явно (`now=…`, подставные часы `StubClock`), системные часы не читаются — тест не зависит от того, когда запущен |
 | `2099-01-01` в `test_booking_dates_are_iso_date_strings` | Проверяется формат значения, а не дата; ответ `422` до любых правил о датах |
 | `2020-01-01`, `2030-01-01` в `test_catalog_rejects_invalid_pagination_or_dates` | В запросе нет обязательных фильтров, `422` не зависит от того, прошла ли дата |
 
