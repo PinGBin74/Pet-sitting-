@@ -468,3 +468,33 @@ def test_booking_dates_are_iso_date_strings(context: dict[str, Any], value: Any)
     response = create(context, check_in=value, check_out="2099-01-03")
     assert response.status_code == 422
     validate_response(response, "post", "/v1/bookings")
+
+
+def test_invalid_state_transitions_via_api(context: dict[str, Any]) -> None:
+    """Нельзя подтвердить отмененную бронь."""
+    client, headers = context["client"], context["headers"]
+
+    # 1. Создаем бронь
+    response = create(context)
+    assert response.status_code == 201
+    location = response.headers["Location"]
+
+    # 2. Отменяем её владельцем
+    cancelled = client.post(location + "/cancellation", json={}, headers=headers["owner"])
+    assert cancelled.status_code == 201
+
+    # 3. Пытаемся подтвердить отмененную бронь
+    confirm_cancelled = client.post(
+        location + "/decision", json={"result": "confirmed"}, headers=headers["host_user"]
+    )
+    assert confirm_cancelled.status_code == 409
+
+    # 4. Пытаемся отменить её ещё раз
+    second_cancel = client.post(location + "/cancellation", json={}, headers=headers["owner"])
+    assert second_cancel.status_code in (200, 201)
+
+    # 5. Пытаемся отклонить уже отмененную бронь
+    decline_cancelled = client.post(
+        location + "/decision", json={"result": "declined"}, headers=headers["host_user"]
+    )
+    assert decline_cancelled.status_code == 409

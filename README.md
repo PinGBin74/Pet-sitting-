@@ -133,7 +133,7 @@ pre-commit run --all-files
 ## Документация
 
 | Документ | Содержание |
-|---|---|
+| --- | --- |
 | [docs/requirements.md](docs/requirements.md) | Предметная область, проблема, персоны, путь пользователя, MVP, границы |
 | [docs/customer-journey-map.md](docs/customer-journey-map.md) | Карта пути клиента для владельца, хоста и модератора |
 | [docs/user-story-map.md](docs/user-story-map.md) | Карта историй, позвоночник MVP, критерии приёмки, бэклог |

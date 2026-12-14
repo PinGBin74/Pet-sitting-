@@ -3,7 +3,7 @@
 Три шаблона, применённые в агрегате `Booking` и сценарии «создать бронь» (ЛР 3Б). Для каждого: какую задачу решает, что было бы без него и чем за него платим.
 
 | Шаблон | Где в коде | Какую задачу решает |
-|---|---|---|
+| --- | --- | --- |
 | Хранилище (Repository) | `src/booking/ports/booking_repository.py` | Сценарий работает с коллекцией броней, не зная, где и как они хранятся |
 | Фабричный метод (Factory Method) | `Booking.request` в `src/booking/domain/booking/booking.py` | Новая бронь появляется только одним способом и сразу в правильном состоянии |
 | Стратегия (Strategy) | Порты `Clock` и `Notifier` в `src/booking/ports/`, параметры `CreateBooking` | Источник времени и способ оповещения подставляются снаружи и заменяются без правки сценария |
@@ -44,7 +44,7 @@
 ## Что применено, но в три не входит
 
 | Шаблон | Где |
-|---|---|
+| --- | --- |
 | Значение (Value Object) | `StayPeriod`, `PetSnapshot`, `Cancellation` — неизменяемые, равны по значению |
 | Событие предметной области (Domain Event) | `BookingRequested`, `BookingConfirmed`, `BookingDeclined`, `BookingCancelled` |
 | Уровень предотвращения искажений (Anti-corruption Layer) | Порт `Notifier` перед почтовым сервером — см. [`../domain/event-storming.md`](../domain/event-storming.md) |
