@@ -92,13 +92,22 @@ uv run python scripts/query_plans.py                        # планы зап�
 
 Тесты разложены по уровням: `tests/unit` — правила без внешних систем, `tests/integration` — хранилище и API с базой, `tests/contract` — соответствие `docs/api/openapi.yaml`. Пометки уровней ставятся по каталогу, пометка `postgres` — по фикстурам (`tests/conftest.py`).
 
-Интеграционные тесты запускаются отдельно на PostgreSQL:
+Тесты с пометкой `postgres` поднимают PostgreSQL в контейнере сами. Чтобы взять уже запущенный сервер, укажите его адрес:
 
 ```bash
-PETSITTING_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_postgres.py tests/integration/test_auth_postgres.py
+PETSITTING_TEST_DATABASE_URL="postgresql://…" uv run pytest -m postgres
 ```
 
-Укажите отдельную тестовую базу: тесты создают и удаляют собственные временные схемы, пользователь БД должен иметь это право. Без переменной они пропускаются. В CI PostgreSQL запускается как служба и эти тесты выполняются обязательно.
+Каждый процесс прогона создаёт на этом сервере свою временную базу и удаляет её в конце, поэтому пользователю нужно право `CREATEDB`. Так делает конвейер: PostgreSQL там запущен службой. Параллельный прогон — `uv run pytest -n 4`; хрупкие тесты и как их ищем — [`docs/testing/flaky.md`](docs/testing/flaky.md).
+
+Нагрузочная проверка `NFR-01` идёт против запущенного сервиса (`docker compose up -d`), k6 — в контейнере:
+
+```bash
+docker compose exec -T db psql -U petsitting -d petsitting -v hosts=100 -v other_hosts=0 -v bookings=2000 < tests/load/data.sql
+docker run --rm -v "$PWD:/work" -w /work grafana/k6 run -e BASE_URL=http://host.docker.internal:8080 tests/load/smoke.js
+```
+
+Пороги качества и почему именно такие — [`docs/testing/strategy.md`](docs/testing/strategy.md), текущие значения — [`docs/testing/metrics.md`](docs/testing/metrics.md).
 
 ## Как внести изменение
 

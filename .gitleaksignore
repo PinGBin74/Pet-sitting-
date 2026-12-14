@@ -1,0 +1,9 @@
+# Findings of gitleaks that are not secrets. Each line is one finding in one commit;
+# a new secret, even in the same file, is not covered.
+#
+# Commit 1818c0b (ЛР 4Б): examples in the API description. The "token" is
+# {"alg":"HS256"}.{"sub":"..."}.sign and the refresh cookie a made-up hex string;
+# neither was ever issued by the service. Replaced by obviously fake values later.
+1818c0b0a0e8259dd0a506cda0328af357c82815:docs/api/openapi.yaml:generic-api-key:115
+1818c0b0a0e8259dd0a506cda0328af357c82815:docs/api/openapi.yaml:generic-api-key:155
+1818c0b0a0e8259dd0a506cda0328af357c82815:docs/api/openapi.yaml:generic-api-key:937

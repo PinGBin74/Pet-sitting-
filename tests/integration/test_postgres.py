@@ -4,7 +4,6 @@ Set PETSITTING_TEST_DATABASE_URL to a disposable PostgreSQL database. The suite
 creates a unique schema and drops only that schema when the test finishes.
 """
 
-import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
@@ -28,6 +27,7 @@ from booking.storage import (
     UserRow,
     build_engine,
 )
+from tests.conftest import TestDatabase
 
 
 def migration_head() -> str:
@@ -40,11 +40,8 @@ def migration_head() -> str:
 
 
 @pytest.fixture
-def postgres_engine() -> Iterator[Engine]:
-    url = os.environ.get("PETSITTING_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("PETSITTING_TEST_DATABASE_URL is not configured")
-    admin = build_engine(url)
+def postgres_engine(postgres_container: TestDatabase) -> Iterator[Engine]:
+    admin = build_engine(postgres_container.get_connection_url())
     schema = f"petsitting_test_{uuid4().hex}"
     with admin.begin() as connection:
         connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')

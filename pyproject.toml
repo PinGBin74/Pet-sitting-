@@ -54,7 +54,14 @@ asyncio_default_test_loop_scope = "session"
 [tool.mutmut]
 source_paths = ["src/"]
 only_mutate = ["src/booking/domain/*"]
-pytest_add_cli_args_test_selection = ["tests/unit/"]
+# Only the tests of the domain and of its direct users: the rest of tests/unit
+# reads files outside src/ (scripts/, docs/) that mutmut does not copy.
+pytest_add_cli_args_test_selection = [
+    "tests/unit/domain/",
+    "tests/unit/services/",
+    "tests/unit/adapters/",
+    "tests/unit/test_domain_mutations.py",
+]
 pytest_add_cli_args = ["--confcutdir=tests/unit"]
 mutate_only_covered_lines = false
 use_setproctitle = false
@@ -73,9 +80,13 @@ dev = [
     "jsonschema[format]>=4.23,<5",
     "mutmut>=3.10.0",
     "mypy>=2.4.1",
+    "pip-audit>=2.10.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
+    "pytest-randomly>=5.1.0",
+    "pytest-repeat>=0.9.4",
+    "pytest-xdist>=3.8.0",
     "pyyaml>=6.0",
     "ruff>=0.17.5",
     "schemathesis>=4.35.0",

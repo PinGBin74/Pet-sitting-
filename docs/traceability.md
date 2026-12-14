@@ -30,11 +30,11 @@
 
 | ID | Требование | Приоритет | Сторона | Решение | Код | Проверка | Состояние |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `NFR-01` | 95 % запросов поиска ≤ 300 мс | Should | Пользователь (владелец) | `ADR-0003` | — | — | Спроектировано |
+| `NFR-01` | 95 % запросов поиска ≤ 300 мс | Should | Пользователь (владелец) | `ADR-0003`, `ADR-0007` (индекс GiST) | `src/booking/api/catalog.py` | `tests/load/smoke.js` в конвейере (порог p95 < 300 мс при 10 запросах в секунду, 0 ошибок); результаты — `docs/testing/metrics.md` | Проверено |
 | `NFR-02` | Вход для операций, доступ только к своему, `404` на чужое | Must | Пользователь, оператор | `ADR-0004` | `src/booking/api/auth.py`, `catalog.py`, `bookings.py` | `tests/integration/test_auth.py`, `tests/integration/test_bookings_api.py`, `tests/integration/test_catalog.py`; будущие операции фото/отзывов ещё не покрыты | Проверено для реализованного API |
 | `NFR-03` | Журнал JSON с идентификатором запроса | Should | Эксплуатация | — | `src/booking/logging.py`, `src/booking/api/middleware.py`, `src/booking/storage.py` | `tests/unit/test_logging.py`, `tests/unit/test_request_id.py`, `tests/integration/test_problem_errors.py` (скрытие параметров SQL) | Проверено |
 | `NFR-04` | Данные сохраняются при перезапуске; готовность ≤ 30 с | Must | Эксплуатация | `ADR-0003`, `ADR-0006`, `ADR-0007`, `ADR-0008` | `compose.yaml` (том `pgdata`, служба `migrate`), `migrations/`, `src/booking/adapters/postgres_*.py`, `src/booking/storage.py` | `tests/integration/test_postgres_booking_repository.py`, `tests/integration/test_migrations.py`, `tests/integration/test_storage.py`, `tests/integration/test_postgres.py`; хранение фото ещё не покрыто | Частично проверено |
-| `NFR-05` | Тесты ≤ 60 с, покрытие ≥ 70 %, установка ≤ 5 команд | Should | Разработка | `ADR-0003` | `.github/workflows/ci.yml`, `README.md` | pytest с порогом 70 %, PostgreSQL в CI; время установки отдельно не измерено | Частично проверено |
+| `NFR-05` | Тесты ≤ 60 с, покрытие ≥ 70 %, установка ≤ 5 команд | Should | Разработка | `ADR-0003` | `.github/workflows/ci.yml`, `README.md` | Пороги конвейера: покрытие по ветвям ≥ 70 % на юнит-тестах, весь набор ≤ 60 с (`docs/testing/strategy.md`, раздел 2); время установки отдельно не измерено | Частично проверено |
 | `NFR-06` | Фото: JPEG и PNG до 10 МБ, доступ сторонам брони | Must | Пользователь (владелец, хост) | `ADR-0006` | — | — | Спроектировано |
 
 Состояния кода и проверок отражают фактическую реализацию. Статус принятия предложенных ADR командой учитывается отдельно в указателе `docs/adr/README.md`. Частичные состояния уточняют оставшиеся части требования и не означают готовность всего проекта.
