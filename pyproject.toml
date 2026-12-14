@@ -51,6 +51,15 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 
+[tool.mutmut]
+source_paths = ["src/"]
+only_mutate = ["src/booking/domain/*"]
+pytest_add_cli_args_test_selection = ["tests/unit/"]
+pytest_add_cli_args = ["--confcutdir=tests/unit"]
+mutate_only_covered_lines = false
+use_setproctitle = false
+use_git_change_detection = false
+
 [tool.ruff.lint.per-file-ignores]
 "migrations/versions/*.py" = ["E501"]
 
@@ -62,6 +71,7 @@ build-backend = "hatchling.build"
 dev = [
     "httpx>=0.28.1",
     "jsonschema[format]>=4.23,<5",
+    "mutmut>=3.10.0",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
