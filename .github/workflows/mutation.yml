@@ -1,0 +1,56 @@
+name: Mutation testing
+
+# Threshold 9 of docs/testing/strategy.md: mutation score of src/booking/domain
+# at least 70 %. A run takes minutes, so not on every request: weekly, by hand,
+# and when a request changes the domain or its tests.
+on:
+  schedule:
+    - cron: '0 3 * * 1'  # Monday 03:00 UTC
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/booking/domain/**'
+      - 'tests/unit/domain/**'
+      - 'tests/unit/test_domain_mutations.py'
+      - '.github/workflows/mutation.yml'
+
+jobs:
+  mutmut:
+    name: Mutation score of the domain
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      # Settings: [tool.mutmut] in pyproject.toml.
+      - name: Run mutmut
+        run: uv run mutmut run --max-children 4 > /dev/null
+
+      - name: Mutation score at least 70 %
+        run: |
+          uv run mutmut results --all true > /tmp/results.txt
+          total=$(grep -c ': ' /tmp/results.txt)
+          # A timeout means the tests noticed the change too: it counts as killed.
+          killed=$(grep -cE ': (killed|timeout)$' /tmp/results.txt || true)
+          echo "Мутантов: ${total}, убито: ${killed}"
+          echo "Выжившие и непроверенные:"
+          grep -vE ': (killed|timeout)$' /tmp/results.txt || echo "  нет"
+          if [ "$total" -eq 0 ]; then
+            echo "::error::mutmut не создал ни одного мутанта — проверьте [tool.mutmut]"
+            exit 1
+          fi
+          score=$(( 100 * killed / total ))
+          echo "Мутационный балл: ${score} %"
+          if [ "$score" -lt 70 ]; then
+            echo "::error::Мутационный балл ${score} % ниже 70 %"
+            exit 1
+          fi

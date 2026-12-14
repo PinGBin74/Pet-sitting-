@@ -68,6 +68,11 @@ jobs:
         with:
           globs: '**/*.md'
 
+      # Порог 8 (docs/testing/strategy.md): у каждого реализованного требования Must
+      # в матрице названа проверка, и названные файлы тестов существуют.
+      - name: Каждое реализованное требование Must проверено
+        run: python3 scripts/check_traceability.py
+
   backend:
     name: Backend checks
     runs-on: ubuntu-latest
@@ -107,6 +112,9 @@ jobs:
       - name: Type check
         run: uv run mypy src/
 
+      - name: Start the clock for the whole suite
+        run: echo "SUITE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
       # Coverage is measured on the fast tests only: integration tests would hide
       # rules that no unit test checks (ЛР 5). Branches, not lines: pyproject.toml.
       - name: Unit tests, branch coverage at least 70 %
@@ -114,7 +122,23 @@ jobs:
 
       - name: Integration and contract tests
         run: uv run pytest tests/integration tests/contract
-      
+
+      # NFR-05: the whole suite within 60 s, measured over the two runs above
+      # (coverage included: that is the run developers wait for).
+      - name: Whole suite within 60 s
+        run: |
+          elapsed=$(( $(date +%s) - SUITE_STARTED ))
+          echo "Весь набор: ${elapsed} с (порог 60 с)"
+          if [ "$elapsed" -gt 60 ]; then
+            echo "::error::Набор тестов идёт ${elapsed} с, дольше 60 с (NFR-05)"
+            exit 1
+          fi
+
+      # pytest-randomly shuffles every run; three more orders catch a test that
+      # depends on another one (docs/testing/flaky.md). The seed is in the log.
+      - name: Unit tests pass in three random orders
+        run: for run in 1 2 3; do uv run pytest tests/unit -p no:cacheprovider || exit 1; done
+
       - name: No string concatenation in SQL
         run: |
           if grep -rnE '(f"""|f".*SELECT|\+ *"[^"]*WHERE)' src/booking/adapters/; then
@@ -165,6 +189,15 @@ jobs:
           docker compose logs
           exit 1
 
+      # NFR-01 at the volume and rate it names: 100 approved hosts, 2 000 bookings,
+      # 10 searches a second, p95 under 300 ms (thresholds in the script).
+      - name: Host search meets NFR-01 under load
+        run: |
+          docker compose exec -T db psql -U petsitting -d petsitting \
+            -v hosts=100 -v other_hosts=0 -v bookings=2000 < tests/load/data.sql
+          docker run --rm --network host -v "$PWD:/work" -w /work grafana/k6:1.4.2 \
+            run -e BASE_URL=http://localhost:8080 tests/load/smoke.js
+
       - name: Responses conform to the schemas
         run: |
           curl -fsS -X POST localhost:8080/v1/users -H 'Content-Type: application/json' \
@@ -186,6 +219,34 @@ jobs:
       - name: Stop the service
         if: always()
         run: docker compose down -v
+
+  security:
+    name: Dependencies and history
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the whole history: a secret in an old commit is still public
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      # The exact versions from uv.lock, not what pip would pick today.
+      - name: No known vulnerabilities in dependencies
+        run: |
+          uv export --frozen --format requirements-txt --no-emit-project > /tmp/requirements.txt
+          uv run pip-audit --strict --disable-pip --require-hashes -r /tmp/requirements.txt
+
+      # Findings that are not secrets are listed one by one in .gitleaksignore.
+      - name: No secrets anywhere in the history
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 \
+            git /repo --no-banner --redact --verbose
 
   image:
     name: Docker image builds
