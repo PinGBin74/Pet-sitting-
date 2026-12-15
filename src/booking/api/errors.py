@@ -4,9 +4,12 @@ from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any
 
+import asyncpg
+import psycopg
+import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from sqlalchemy.exc import DataError
+from sqlalchemy.exc import DataError, OperationalError
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
@@ -21,6 +24,35 @@ ERROR_STATUS: dict[type[errors.BookingError], int] = {
     errors.HostUnavailableError: 409,
     errors.BookingStateError: 409,
 }
+
+# The database cannot be reached: refused, dropped or restarting connections. The
+# database is the one essential dependency (ЛР 6А): without it the service must
+# refuse clearly — 503 and when to retry — not answer 500 with a trace. The broker
+# and the cache never get here.
+CONNECTION_ERRORS: tuple[type[Exception], ...] = (
+    asyncpg.PostgresConnectionError,  # includes CannotConnectNowError
+    asyncpg.ConnectionDoesNotExistError,
+    ConnectionError,  # refused or reset before the driver had a connection
+)
+# SQLSTATE of a server going away: admin, crash, immediate shutdown, still starting.
+_SHUTDOWN_STATES = {"57P01", "57P02", "57P03"}
+RETRY_AFTER_SECONDS = 5
+
+
+def database_unreachable(error: Exception) -> bool:
+    """True for a lost database, false for a fault of the query or the schema.
+
+    SQLAlchemy's OperationalError also wraps serialization failures and, on
+    SQLite, a missing table: those are not "come back later", and a 503 would hide
+    a defect. Only connection faults of psycopg count: no SQLSTATE at all (the
+    server never answered), class 08 (connection exception) or a shutdown.
+    """
+    if isinstance(error, CONNECTION_ERRORS):
+        return True
+    if isinstance(error, OperationalError) and isinstance(error.orig, psycopg.OperationalError):
+        state = error.orig.sqlstate
+        return state is None or state.startswith("08") or state in _SHUTDOWN_STATES
+    return False
 
 
 def problem_response(
@@ -83,6 +115,24 @@ def install_error_handlers(app: FastAPI) -> None:
         status = ERROR_STATUS.get(type(error), 500)
         detail = "Not Found" if status == 404 else str(error)
         return problem_response(status, request.state.request_id, detail=detail)
+
+    async def database_unavailable(request: Request, error: Exception) -> JSONResponse:
+        if not database_unreachable(error):
+            raise error  # a defect, not an outage: the 500 path logs it with the trace
+        # A warning without the trace: the cause is outside the service, and the
+        # message of a driver error may carry the database address.
+        structlog.get_logger(__name__).warning(
+            "database.unavailable", path=request.url.path, error_type=type(error).__name__
+        )
+        return problem_response(
+            503,
+            request.state.request_id,
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+        )
+
+    handled: tuple[type[Exception], ...] = (OperationalError, *CONNECTION_ERRORS)
+    for error_type in handled:
+        app.add_exception_handler(error_type, database_unavailable)
 
     @app.exception_handler(DataError)
     async def unstorable_value(request: Request, error: DataError) -> JSONResponse:
