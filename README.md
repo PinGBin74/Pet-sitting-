@@ -39,6 +39,17 @@ curl http://localhost:8080/health          # {"status":"ok"}
 ```
 
 Служба `migrate` применяет миграции Alembic и завершается, `api` стартует только после неё. Пустой или короткий `JWT_SECRET` останавливает сервис.
+
+Рядом поднимаются брокер RabbitMQ, кеш Valkey и почта-заглушка mailpit (ЛР 6А):
+
+| Служба | Зачем | Только для разработки |
+| --- | --- | --- |
+| `db` | PostgreSQL — единственная существенная зависимость: без неё сервис отвечает `503` | — |
+| `broker` | События о бронях для обработчика | панель `http://localhost:15672`, `petsitting` / `petsitting` |
+| `cache` | Кеш поиска хостов и отметки обработанных событий | — |
+| `mailpit` | Принимает письма и показывает их, никуда не отправляя | `http://localhost:8025` |
+
+Брокер и кеш — несущественные зависимости: `api` ждёт только их запуска, не готовности, и работает без них. Проверить: `docker compose stop broker cache` — бронирование и поиск отвечают; `docker compose stop db` — `503` с `Retry-After`.
 Остановить: `docker compose down`. Данные базы хранятся в томе и переживают перезапуск.
 
 Данные для разработки (пользователи, хост, питомец) — из `seeds/`; загрузку можно
@@ -52,14 +63,14 @@ cat seeds/*.sql | docker compose exec -T db psql -U petsitting -d petsitting
 
 ### Локально, для разработки
 
-Порт базы наружу по умолчанию не открыт. Для запуска сервиса через `uv run` база
-поднимается с файлом `compose.db-port.yaml` — он открывает её на `127.0.0.1:5433`
-(этот порт и указан в `.env.example`).
+Порты базы, брокера и кеша наружу по умолчанию не открыты. Для запуска сервиса
+через `uv run` они поднимаются с файлом `compose.db-port.yaml` — он открывает их на
+`127.0.0.1`: база на 5433, брокер на 5672, кеш на 6379 (эти адреса и указаны в `.env.example`).
 
 ```bash
 uv sync                      # поставить Python и зависимости ровно по uv.lock
 cp .env.example .env         # создать локальную конфигурацию
-docker compose -f compose.yaml -f compose.db-port.yaml up -d db   # только база
+docker compose -f compose.yaml -f compose.db-port.yaml up -d db broker cache mailpit
 uv run alembic upgrade head  # применить миграции
 uv run python -m booking     # запустить сервис
 ```

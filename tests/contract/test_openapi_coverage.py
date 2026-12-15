@@ -13,6 +13,7 @@ import pytest
 from booking.app import create_app
 from booking.config import Settings
 from booking.storage import build_engine
+from tests.conftest import TEST_BROKER_URL, TEST_CACHE_URL
 from tests.contract_helpers import CONTRACT, resolve, validate_schema
 
 METHODS = {"get", "post", "put", "patch", "delete"}
@@ -38,6 +39,8 @@ def implemented() -> Iterator[set[tuple[str, str]]]:
     engine = build_engine("sqlite://")
     settings = Settings(
         database_url="postgresql://test:test@localhost/test",
+        broker_url=TEST_BROKER_URL,
+        cache_url=TEST_CACHE_URL,
         jwt_secret="test signing key of at least thirty-two characters",
         environment="development",
     )
@@ -78,6 +81,14 @@ def test_protected_operations_describe_401() -> None:
         security = operation.get("security", None if open_by_default else CONTRACT["security"])
         if security and {} not in security:
             assert "401" in operation["responses"], (method, path)
+
+
+def test_implemented_operations_describe_503() -> None:
+    """Every implemented operation reads or writes the database, the one essential
+    dependency: without it the service answers 503 (ЛР 6А), and the client must know."""
+    for (method, path), operation in DESCRIBED.items():
+        if (method, path) not in PLANNED:
+            assert "503" in operation["responses"], (method, path)
 
 
 def _examples(media: dict[str, Any]) -> list[Any]:

@@ -90,8 +90,31 @@ jobs:
           --health-interval 3s
           --health-timeout 3s
           --health-retries 10
+      # Broker and cache for the integration tests of ЛР 6А; the tests run the
+      # consumers in-process, the worker is not started.
+      broker:
+        image: rabbitmq:4.1-alpine
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_running"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 20s
+      cache:
+        image: valkey/valkey:8.1-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 10
     env:
       PETSITTING_TEST_DATABASE_URL: postgresql://postgres:ci-only@localhost:5432/petsitting_test
+      PETSITTING_TEST_BROKER_URL: amqp://guest:guest@localhost:5672/
+      PETSITTING_TEST_CACHE_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
 
@@ -154,6 +177,15 @@ jobs:
             exit 1
           fi
           echo "Граница слоёв соблюдена"
+
+      - name: Domain does not know about the broker or the cache
+        run: |
+          if grep -rnE "aio_pika|aiormq|redis\.|valkey\.|smtplib" \
+               src/booking/domain src/booking/services; then
+            echo "::error::Клиенты брокера, кеша и почты не должны проникать в предметную логику"
+            exit 1
+          fi
+          echo "Брокер и кеш — только в adapters/ и workers/"
 
   contract:
     name: API contract
@@ -268,6 +300,8 @@ jobs:
         run: |
           docker run -d --name probe \
             -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
+            -e BROKER_URL=amqp://b:b@localhost:5672/ \
+            -e CACHE_URL=redis://localhost:6379/0 \
             -e CREATE_POOL_ON_STARTUP=false \
             -p 8080:8080 petsitting:ci
           for i in $(seq 1 20); do
@@ -340,7 +374,7 @@ jobs:
 
       - name: Domain, ports and services do not depend on frameworks and drivers
         run: |
-          if grep -rnE "^\s*(from|import) (fastapi|starlette|pydantic|asyncpg|psycopg|sqlalchemy|httpx|structlog)\b" \
+          if grep -rnE "^\s*(from|import) (fastapi|starlette|pydantic|asyncpg|psycopg|sqlalchemy|httpx|structlog|aio_pika|aiormq|pika|valkey|redis|aiosmtplib|smtplib)\b" \
                src/booking/domain src/booking/ports src/booking/services; then
             echo "::error::Предметная логика не должна зависеть от каркаса, драйверов и журнала"
             exit 1
@@ -354,15 +388,17 @@ jobs:
             exit 1
           fi
 
-      - name: Adapters are chosen only in the composition root
+      # Two processes, two composition roots: the API and the event worker (ЛР 6А).
+      - name: Adapters are chosen only in the composition roots
         run: |
           set -euo pipefail
           found=$(grep -rlE "^\s*from booking\.adapters" src/booking \
                     | grep -v '^src/booking/adapters/' \
-                    | grep -v '^src/booking/api/dependencies.py$' || true)
+                    | grep -v '^src/booking/api/dependencies.py$' \
+                    | grep -v '^src/booking/workers/' || true)
           if [ -n "$found" ]; then
             echo "$found"
-            echo "::error::Адаптеры подключаются только в src/booking/api/dependencies.py"
+            echo "::error::Адаптеры подключаются только в корнях композиции: src/booking/api/dependencies.py и src/booking/workers/"
             exit 1
           fi
 

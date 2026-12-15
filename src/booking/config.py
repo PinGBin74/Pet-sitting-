@@ -8,7 +8,16 @@ from functools import lru_cache
 from secrets import token_urlsafe
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, SecretStr, ValidationError, ValidationInfo, field_validator
+from pydantic import (
+    AmqpDsn,
+    Field,
+    PostgresDsn,
+    RedisDsn,
+    SecretStr,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEVELOPMENT_JWT_SECRET = token_urlsafe(48)
@@ -37,6 +46,25 @@ class Settings(BaseSettings):
     app_version: str = Field(default="0.0.0-dev", min_length=1)
     database_url: PostgresDsn = Field(repr=False)
     create_pool_on_startup: bool = True
+
+    # Broker and cache (ЛР 6А). Required, no defaults, for the same reason as
+    # DATABASE_URL: a forgotten address must stop the start, not point at
+    # localhost. Neither is connected at startup: both are non-essential, and
+    # the API must start and serve bookings while they are down.
+    broker_url: AmqpDsn = Field(repr=False)
+    cache_url: RedisDsn = Field(repr=False)
+
+    # Mail is used by the worker only, and it is non-essential: a wrong address
+    # shows up as failed deliveries, retries and dead letters, not as a service
+    # that does not start. Hence defaults, pointing at the development stub.
+    smtp_host: str = Field(default="mailpit", min_length=1)
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+
+    # Delivery and cache parameters; reasons in docs/architecture/async-decisions.md.
+    notification_max_attempts: int = Field(default=3, ge=1, le=10)
+    hosts_cache_ttl_seconds: int = Field(default=5, ge=0, le=300)
+    processed_events_ttl_hours: int = Field(default=24, ge=1, le=168)
+    processing_lease_seconds: int = Field(default=60, ge=10, le=600)
     # Browser origins allowed to call the API (the LR 8 client). JSON list in the
     # environment: CORS_ALLOWED_ORIGINS='["https://app.example.org"]'.
     cors_allowed_origins: list[str] = Field(default=["http://localhost:5173"])
