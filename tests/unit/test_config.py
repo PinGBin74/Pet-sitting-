@@ -40,12 +40,22 @@ def test_values_are_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> No
     assert settings.app_version == "1.2.3"
 
 
-def test_database_url_is_required(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+@pytest.mark.parametrize("variable", ["DATABASE_URL", "BROKER_URL", "CACHE_URL"])
+def test_service_addresses_are_required(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, variable: str
+) -> None:
+    monkeypatch.delenv(variable, raising=False)
     monkeypatch.chdir(tmp_path)  # no .env in the working directory
 
-    with pytest.raises(ConfigurationError, match="DATABASE_URL"):
+    with pytest.raises(ConfigurationError, match=variable):
         get_settings()
+
+
+def test_mail_server_has_development_defaults() -> None:
+    """Mail is non-essential: a missing address must not stop the start."""
+    settings = make_settings()
+
+    assert (settings.smtp_host, settings.smtp_port) == ("mailpit", 1025)
 
 
 @pytest.mark.parametrize(
@@ -57,6 +67,12 @@ def test_database_url_is_required(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
         ("LOG_LEVEL", "verbose"),
         ("ENVIRONMENT", "staging"),
         ("DATABASE_URL", "not a url"),
+        ("BROKER_URL", "redis://cache:6379/0"),
+        ("CACHE_URL", "amqp://broker:5672/"),
+        ("SMTP_PORT", "0"),
+        ("NOTIFICATION_MAX_ATTEMPTS", "0"),
+        ("HOSTS_CACHE_TTL_SECONDS", "-1"),
+        ("PROCESSING_LEASE_SECONDS", "5"),
     ],
 )
 def test_invalid_value_names_the_variable(
@@ -79,8 +95,12 @@ def test_error_message_does_not_contain_the_password(monkeypatch: pytest.MonkeyP
     assert error.value.__suppress_context__
 
 
-def test_repr_does_not_contain_the_database_url() -> None:
-    settings = make_settings(database_url="postgresql://user:s3cret@db/app")
+def test_repr_does_not_contain_service_passwords() -> None:
+    settings = make_settings(
+        database_url="postgresql://user:s3cret@db/app",
+        broker_url="amqp://user:s3cret@broker:5672/",
+        cache_url="redis://:s3cret@cache:6379/0",
+    )
 
     assert "s3cret" not in repr(settings)
 

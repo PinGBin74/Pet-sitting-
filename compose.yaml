@@ -1,34 +1,47 @@
 name: petsitting
 
+# Build and settings shared by every service that runs our image: api, migrate
+# and, from step 3 of ЛР 6А, worker. All variables live here: `<<: *app` merges
+# shallowly, so a service's own `environment:` would replace this list, not
+# extend it, and the required BROKER_URL and CACHE_URL would be lost.
+x-app: &app
+  build:
+    context: .
+    args:
+      APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+  environment:
+    ENVIRONMENT: ${ENVIRONMENT:-development}
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    JWT_SECRET: ${JWT_SECRET:-}
+    PORT: 8080
+    DATABASE_URL: postgresql://petsitting:petsitting@db:5432/petsitting
+    BROKER_URL: amqp://petsitting:petsitting@broker:5672/
+    CACHE_URL: redis://cache:6379/0
+    SMTP_HOST: mailpit
+    SMTP_PORT: 1025
+
 services:
   api:
-    build:
-      context: .
-      args:
-        APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+    <<: *app
     ports:
       - "8080:8080"
-    environment:
-      DATABASE_URL: postgresql://petsitting:petsitting@db:5432/petsitting
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      ENVIRONMENT: ${ENVIRONMENT:-development}
-      JWT_SECRET: ${JWT_SECRET:-}
-      PORT: 8080
     depends_on:
       migrate:
         condition: service_completed_successfully
+      # Start order only, not readiness: the broker and the cache are
+      # non-essential, and the API must start and take bookings without them.
+      # service_healthy here would make them essential by configuration.
+      broker:
+        condition: service_started
+      cache:
+        condition: service_started
     restart: unless-stopped
 
   # Применяет миграции и завершается; api стартует только после успеха.
   # Тот же образ, что у api: версии кода и схемы не расходятся.
   migrate:
-    build:
-      context: .
-      args:
-        APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+    <<: *app
     command: ["alembic", "upgrade", "head"]
-    environment:
-      DATABASE_URL: postgresql://petsitting:petsitting@db:5432/petsitting
     depends_on:
       db:
         condition: service_healthy
@@ -51,5 +64,48 @@ services:
     # Порт наружу не публикуется: api и migrate обращаются к базе по внутренней
     # сети по имени db. Для uv run и alembic с этой машины — compose.db-port.yaml.
 
+  broker:
+    image: rabbitmq:4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: petsitting
+      RABBITMQ_DEFAULT_PASS: petsitting
+    ports:
+      # Панель управления — только для разработки: очереди, число сообщений,
+      # содержимое. В проверочной среде (ЛР 6Б) порт не публикуется.
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - brokerdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      # RabbitMQ starts slower than PostgreSQL: without the grace period Compose
+      # would call it unhealthy before it has had a chance to come up.
+      start_period: 20s
+    restart: unless-stopped
+
+  cache:
+    image: valkey/valkey:8.1-alpine
+    # Durability is not for the cache itself but for the processed-event marks
+    # that live in the same store (async-decisions.md).
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes:
+      - cachedata:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Почта-заглушка: принимает письма и показывает их в браузере, никуда не отправляя.
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:8025:8025"  # пойманные письма: только для разработки
+
 volumes:
   pgdata:
+  brokerdata:
+  cachedata:

@@ -17,11 +17,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from testcontainers.community.postgres import PostgresContainer
+from testcontainers.core.container import DockerContainer
+from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
 from booking.app import create_app
 from booking.config import Settings, get_settings
 
 TEST_DATABASE_URL = "postgresql://test:test@localhost:5432/test"
+# Required settings; no test connects to them unless it starts the service itself.
+TEST_BROKER_URL = "amqp://test:test@localhost:5672/"
+TEST_CACHE_URL = "redis://localhost:6379/0"
 
 # The level of a test is the folder it lives in (docs/testing/strategy.md).
 _LEVELS = ("unit", "integration", "contract")
@@ -35,6 +40,9 @@ _POSTGRES_FIXTURES = {
     "seeded",
     "postgres_engine",
 }
+# The same for the broker and the cache (ЛР 6А).
+_BROKER_FIXTURES = {"broker_url"}
+_CACHE_FIXTURES = {"cache_url"}
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -43,8 +51,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         level = item.path.resolve().relative_to(root).parts[0]
         assert level in _LEVELS, f"{item.nodeid}: a test belongs in tests/<level>/"
         item.add_marker(level)
-        if _POSTGRES_FIXTURES.intersection(getattr(item, "fixturenames", ())):
+        fixtures = set(getattr(item, "fixturenames", ()))
+        if _POSTGRES_FIXTURES & fixtures:
             item.add_marker("postgres")
+        if _BROKER_FIXTURES & fixtures:
+            item.add_marker("broker")
+        if _CACHE_FIXTURES & fixtures:
+            item.add_marker("cache")
 
 
 @pytest.fixture
@@ -54,6 +67,8 @@ def settings() -> Settings:
         log_level="warning",
         app_version="0.0.0-test",
         database_url=TEST_DATABASE_URL,
+        broker_url=TEST_BROKER_URL,
+        cache_url=TEST_CACHE_URL,
         create_pool_on_startup=False,
     )
 
@@ -70,6 +85,8 @@ def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Itera
         monkeypatch.delenv(name.upper(), raising=False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    monkeypatch.setenv("BROKER_URL", TEST_BROKER_URL)
+    monkeypatch.setenv("CACHE_URL", TEST_CACHE_URL)
     monkeypatch.setenv("CREATE_POOL_ON_STARTUP", "false")
     get_settings.cache_clear()
     yield
@@ -183,3 +200,52 @@ async def seeded(connection: asyncpg.Connection) -> asyncpg.Connection:
     for name in ("01_users.sql", "02_hosts.sql", "03_pets.sql"):
         await connection.execute((seeds / name).read_text(encoding="utf-8"))
     return connection
+
+
+def _worker_number() -> int:
+    """0 for a serial run, N for pytest-xdist worker gwN."""
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "gw0")
+    return int(worker.removeprefix("gw") or 0)
+
+
+@pytest.fixture(scope="session")
+def broker_url() -> Iterator[str]:
+    """RabbitMQ for the run: PETSITTING_TEST_BROKER_URL (as in CI) or a container.
+
+    Processes of a parallel run share the broker; tests keep apart by declaring
+    exchanges and queues with names of their own (uuid in the name).
+    """
+    external_url = os.environ.get("PETSITTING_TEST_BROKER_URL")
+    if external_url:
+        yield external_url
+        return
+    container = (
+        DockerContainer("rabbitmq:4.1-alpine")
+        .with_exposed_ports(5672)
+        .waiting_for(LogMessageWaitStrategy("Server startup complete").with_startup_timeout(90))
+    )
+    with container:
+        host = container.get_container_host_ip()
+        yield f"amqp://guest:guest@{host}:{container.get_exposed_port(5672)}/"
+
+
+@pytest.fixture(scope="session")
+def cache_url() -> Iterator[str]:
+    """Valkey for the run: PETSITTING_TEST_CACHE_URL (as in CI) or a container.
+
+    Each process of a parallel run gets a database number of its own (Valkey has
+    16), so one process flushing its keys does not touch another's.
+    """
+    database = _worker_number() % 16
+    external_url = os.environ.get("PETSITTING_TEST_CACHE_URL")
+    if external_url:
+        yield f"{external_url.rstrip('/').rsplit('/', 1)[0]}/{database}"
+        return
+    container = (
+        DockerContainer("valkey/valkey:8.1-alpine")
+        .with_exposed_ports(6379)
+        .waiting_for(LogMessageWaitStrategy("Ready to accept connections").with_startup_timeout(60))
+    )
+    with container:
+        host = container.get_container_host_ip()
+        yield f"redis://{host}:{container.get_exposed_port(6379)}/{database}"

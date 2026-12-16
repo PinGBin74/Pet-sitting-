@@ -84,6 +84,7 @@ paths:
                 request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/auth/token:
     post:
@@ -127,6 +128,7 @@ paths:
                 request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/auth/refresh:
     post:
@@ -168,6 +170,7 @@ paths:
                 request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
 
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/auth/logout:
     post:
       tags: [auth]
@@ -180,6 +183,7 @@ paths:
         '204':
           description: Выход выполнен
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # hosts
   /v1/hosts:
@@ -227,6 +231,7 @@ paths:
                 status: 409
                 request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     get:
       tags: [hosts]
       operationId: searchHosts
@@ -272,6 +277,7 @@ paths:
                 next_cursor: null
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/hosts/{host_id}:
     parameters:
@@ -330,6 +336,7 @@ paths:
                 request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/hosts/{host_id}/photos:
     parameters:
@@ -452,6 +459,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/host-verifications/{host_id}/decision:
     parameters:
@@ -497,6 +505,7 @@ paths:
                 status: 409
                 request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # pets
   /v1/pets:
@@ -532,6 +541,7 @@ paths:
                 notes: Боится пылесоса, ест только сухой корм.
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     get:
       tags: [pets]
       operationId: listPets
@@ -563,6 +573,7 @@ paths:
                 next_cursor: null
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # bookings
   /v1/bookings:
@@ -620,6 +631,7 @@ paths:
                 request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     get:
       tags: [bookings]
       operationId: listBookings
@@ -658,6 +670,7 @@ paths:
                   $ref: '#/components/examples/BookingsPage'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/bookings/{booking_id}:
     parameters:
@@ -681,6 +694,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/bookings/{booking_id}/decision:
     parameters:
@@ -733,6 +747,7 @@ paths:
                     detail: Бронь уже в состоянии expired.
                     request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/bookings/{booking_id}/cancellation:
     parameters:
@@ -779,6 +794,7 @@ paths:
                 status: 409
                 request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/bookings/{booking_id}/reports:
     parameters:
@@ -1065,6 +1081,22 @@ components:
             type: https://petsitting.example/problems/too-many-requests
             title: Слишком много запросов
             status: 429
+            request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
+    ServiceUnavailable:
+      description: >-
+        База данных недоступна — единственная существенная зависимость сервиса.
+        Повторить запрос через `Retry-After` секунд. Брокер и кеш к этому ответу
+        не приводят: без них сервис работает.
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: urn:pet-sitting:problem:503
+            title: Service Unavailable
+            status: 503
+            detail: Service Unavailable
             request_id: 7f3c2a10-5b1e-4c2e-9a77-1d0f3b6e8c21
     PayloadTooLarge:
       description: Файл больше 10 МБ (NFR-06)

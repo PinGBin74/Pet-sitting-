@@ -46,6 +46,8 @@ markers = [
     "integration: хранилище или API с базой; tests/integration, ставится по каталогу",
     "contract: соответствие описанию API; tests/contract, ставится по каталогу",
     "postgres: нужен PostgreSQL (контейнер или PETSITTING_TEST_DATABASE_URL); ставится по фикстурам",
+    "broker: нужен RabbitMQ (контейнер или PETSITTING_TEST_BROKER_URL); ставится по фикстурам",
+    "cache: нужен Valkey (контейнер или PETSITTING_TEST_CACHE_URL); ставится по фикстурам",
 ]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
