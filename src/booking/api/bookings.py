@@ -16,11 +16,12 @@ from starlette.responses import JSONResponse
 
 from booking.api.auth import CurrentUser, current_user
 from booking.api.dependencies import (
-    DeferredNotifier,
     SqlBookings,
     SqlHosts,
     SqlPets,
     SystemClock,
+    get_event_bus,
+    publish_committed,
     restore,
     save_state,
     snapshot_json,
@@ -28,12 +29,20 @@ from booking.api.dependencies import (
 from booking.api.pagination import decode_cursor, next_cursor
 from booking.api.rate_limit import BOOKING_CREATE_LIMIT, rate_limit
 from booking.domain.booking import Booking, BookingStatus, HostUnavailableError, has_free_capacity
+from booking.ports.event_bus import Event, EventBus
 from booking.services.create_booking import CreateBooking, CreateBookingCommand
 from booking.storage import BookingRow, HostRow, IdempotencyRow, PetRow, UserRow, get_session
 
 router = APIRouter(tags=["bookings"])
 Database = Annotated[Session, Depends(get_session)]
 Authenticated = Annotated[CurrentUser, Depends(current_user)]
+Events = Annotated[EventBus, Depends(get_event_bus)]
+
+
+def commit_booking(session: Session, booking: Booking, bus: EventBus) -> None:
+    session.commit()
+    for event in booking.pull_events():
+        publish_committed(bus, Event.from_booking(event))
 
 
 class BookingCreate(BaseModel):
@@ -131,6 +140,7 @@ def create_booking(
     body: BookingCreate,
     user: Authenticated,
     session: Database,
+    bus: Events,
     idempotency_key: Annotated[str, Header(min_length=8, max_length=128)],
 ) -> JSONResponse:
     # NO KEY UPDATE serializes first uses of a key but allows cancellation's
@@ -159,12 +169,10 @@ def create_booking(
     pet = session.get(PetRow, str(body.pet_id))
     if pet is not None and pet.owner_id == user.id and pet.vaccinated_on is None:
         raise HTTPException(422, "Pet vaccination date is required")
-    notifier = DeferredNotifier()
     scenario = CreateBooking(
         bookings=SqlBookings(session),
         hosts=SqlHosts(session),
         pets=SqlPets(session),
-        notifier=notifier,
         clock=SystemClock(),
     )
     # A synchronous route runs in FastAPI's worker pool, never its event loop.
@@ -182,8 +190,7 @@ def create_booking(
             location=location,
         )
     )
-    session.commit()
-    notifier.publish()
+    commit_booking(session, booking, bus)
     return JSONResponse(result, status_code=201, headers={"Location": location})
 
 
@@ -274,6 +281,7 @@ def decide_booking(
     response: Response,
     user: Authenticated,
     session: Database,
+    bus: Events,
 ) -> BookingResponse:
     row = accessible(booking_id, user, session, party="host", lock=True)
     booking = restore(row)
@@ -291,7 +299,7 @@ def decide_booking(
         booking.decline(now)
     save_state(row, booking)
     result = representation(booking, session, user)
-    session.commit()
+    commit_booking(session, booking, bus)
     structlog.get_logger(__name__).info("booking.decided", booking_id=row.id, result=body.result)
     response.headers["Location"] = f"/v1/bookings/{booking_id}/decision"
     return result
@@ -308,6 +316,7 @@ def cancel_booking(
     response: Response,
     user: Authenticated,
     session: Database,
+    bus: Events,
     body: CancellationRequest | None = None,
 ) -> BookingResponse:
     row = accessible(booking_id, user, session, party="owner", lock=True)
@@ -318,7 +327,7 @@ def cancel_booking(
     booking.cancel(by=UUID(user.id), now=SystemClock().now(), reason=body.reason if body else None)
     save_state(row, booking)
     result = representation(booking, session, user)
-    session.commit()
+    commit_booking(session, booking, bus)
     if repeated:
         response.status_code = 200
     else:

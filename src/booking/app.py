@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from sqlalchemy import Engine
 
 from booking.api import auth, bookings, catalog, system
-from booking.api.dependencies import create_pool
+from booking.api.dependencies import create_pool, open_hosts_cache
 from booking.api.errors import install_error_handlers
 from booking.api.headers import register_security
 from booking.api.middleware import RequestIdMiddleware
@@ -31,7 +31,9 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
             if settings.create_pool_on_startup and engine is None:
                 app.state.pool = await create_pool(settings)
                 structlog.get_logger().info("database_pool_created", max_size=10)
-            yield
+            with open_hosts_cache(settings) as cache:
+                app.state.hosts_cache = cache
+                yield
         finally:
             if app.state.pool is not None:
                 await app.state.pool.close()

@@ -5,6 +5,7 @@ Includes the original HTTP body/domain-error checks and transaction regressions.
 
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -13,16 +14,18 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from booking.api.dependencies import get_event_bus
 from booking.app import create_app
 from booking.config import Settings
+from booking.ports.event_bus import Event, EventKind
 from booking.security import create_access_token
 from booking.storage import Base, BookingRow, HostRow, IdempotencyRow, PetRow, UserRow, build_engine
 from tests.contract_helpers import validate_response
 
 
 @pytest.fixture
-def context() -> Iterator[dict[str, Any]]:
-    engine = build_engine("sqlite://")
+def context(tmp_path: Path) -> Iterator[dict[str, Any]]:
+    engine = build_engine(f"sqlite:///{tmp_path / 'bookings.sqlite3'}")
     Base.metadata.create_all(engine)
     settings = Settings(
         database_url="postgresql://test:test@localhost/test", create_pool_on_startup=False
@@ -143,6 +146,43 @@ def test_create_and_replay_are_one_persisted_booking(context: dict[str, Any]) ->
     assert first.json()["counterpart_contact"] is None
     with Session(context["engine"]) as session:
         assert len(session.scalars(select(BookingRow)).all()) == 1
+
+
+def test_committed_transitions_publish_once(context: dict[str, Any]) -> None:
+    deliveries: list[tuple[EventKind, str]] = []
+
+    class ObservingBus:
+        def publish(self, event: Event) -> None:
+            with Session(context["engine"]) as session:
+                row = session.get(BookingRow, str(event.subject_id))
+                assert row is not None
+                deliveries.append((event.kind, row.status))
+
+    client = context["client"]
+    client.app.dependency_overrides[get_event_bus] = ObservingBus
+    first = create(context)
+    assert first.status_code == 201
+    assert create(context).status_code == 200
+    path = first.headers["Location"]
+    assert (
+        client.post(
+            f"{path}/decision",
+            headers=context["headers"]["host_user"],
+            json={"result": "confirmed"},
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(f"{path}/cancellation", headers=context["headers"]["owner"]).status_code == 201
+    )
+    assert (
+        client.post(f"{path}/cancellation", headers=context["headers"]["owner"]).status_code == 200
+    )
+    assert deliveries == [
+        (EventKind.BOOKING_REQUESTED, "requested"),
+        (EventKind.BOOKING_CONFIRMED, "confirmed"),
+        (EventKind.BOOKING_CANCELLED, "cancelled"),
+    ]
 
 
 def test_key_with_changed_payload_is_422(context: dict[str, Any]) -> None:

@@ -37,6 +37,19 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  worker:
+    <<: *app
+    command: ["python", "-m", "booking.workers"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      broker:
+        condition: service_started
+      cache:
+        condition: service_started
+    stop_grace_period: 60s
+    restart: unless-stopped
+
   # Применяет миграции и завершается; api стартует только после успеха.
   # Тот же образ, что у api: версии кода и схемы не расходятся.
   migrate:
