@@ -25,8 +25,8 @@ from booking.config import Settings, get_settings
 
 TEST_DATABASE_URL = "postgresql://test:test@localhost:5432/test"
 # Required settings; no test connects to them unless it starts the service itself.
-TEST_BROKER_URL = "amqp://test:test@localhost:5672/"
-TEST_CACHE_URL = "redis://localhost:6379/0"
+TEST_BROKER_URL = "amqp://test:test@127.0.0.1:1/"
+TEST_CACHE_URL = "redis://127.0.0.1:1/0"
 
 # The level of a test is the folder it lives in (docs/testing/strategy.md).
 _LEVELS = ("unit", "integration", "contract")
