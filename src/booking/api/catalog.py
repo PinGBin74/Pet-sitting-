@@ -1,19 +1,33 @@
 """Pet cards, public host profiles, and moderator-only verification."""
 
 import re
+from contextlib import suppress
 from datetime import UTC, date, datetime
+from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from booking.api.auth import CurrentUser, current_user, optional_current_user
+from booking.api.dependencies import get_event_bus, get_hosts_cache, publish_committed
 from booking.api.pagination import decode_cursor, next_cursor
+from booking.config import Settings, get_settings
 from booking.domain.booking import StayPeriod, has_free_capacity
+from booking.ports.cache import Cache, CacheUnavailable
+from booking.ports.event_bus import Event, EventBus, EventKind
 from booking.storage import BookingRow, HostRow, PetRow, get_session
 
 router = APIRouter(tags=["Catalog"])
@@ -197,6 +211,8 @@ def list_hosts(
     district: Annotated[str, Query(min_length=1)],
     check_in: DateInput,
     check_out: DateInput,
+    cache: Annotated[Cache | None, Depends(get_hosts_cache)],
+    settings: Annotated[Settings, Depends(get_settings)],
     limit: Limit = 20,
     cursor: str | None = None,
 ) -> HostPage:
@@ -205,6 +221,20 @@ def list_hosts(
     period = StayPeriod(check_in, check_out)
     scope = f"hosts:{district}:{check_in}:{check_out}"
     offset = decode_cursor(cursor, scope)
+    cache_key = None
+    ttl = settings.hosts_cache_ttl_seconds
+    if cache is not None and ttl:
+        try:
+            generation = cache.hosts_generation()
+            page_id = sha256(f"{scope}:{offset}:{limit}".encode()).hexdigest()
+            cache_key = f"booking:hosts:page:{generation}:{page_id}"
+            if (cached := cache.get(cache_key)) is not None:
+                return HostPage.model_validate_json(cached)
+        except CacheUnavailable:
+            cache_key = None
+        except ValidationError:
+            # Rebuild a page written by a different version of the API.
+            pass
     hosts = session.scalars(
         select(HostRow)
         .where(HostRow.status == "approved", HostRow.district == district)
@@ -225,10 +255,14 @@ def list_hosts(
             available.append(host)
     page = available[offset : offset + limit + 1]
     items = [HostPublic.model_validate(h) for h in page[:limit]]
-    return HostPage(
+    result = HostPage(
         items=items,
         next_cursor=next_cursor(offset, len(items), len(page) > limit, scope),
     )
+    if cache is not None and cache_key is not None:
+        with suppress(CacheUnavailable):
+            cache.put(cache_key, result.model_dump_json(), ttl)
+    return result
 
 
 @router.get("/v1/hosts/{host_id}", response_model=HostPublic | HostOwnView, operation_id="getHost")
@@ -278,7 +312,12 @@ def list_verifications(
     operation_id="decideHostVerification",
 )
 def decide_verification(
-    host_id: UUID, body: HostDecision, response: Response, user: Authenticated, session: Database
+    host_id: UUID,
+    body: HostDecision,
+    response: Response,
+    user: Authenticated,
+    session: Database,
+    bus: Annotated[EventBus, Depends(get_event_bus)],
 ) -> VerificationDecision:
     require_moderator(user)
     host = session.scalar(select(HostRow).where(HostRow.id == str(host_id)).with_for_update())
@@ -290,6 +329,8 @@ def decide_verification(
     host.rejection_reason = body.reason if body.result == "rejected" else None
     host.decided_at = datetime.now(UTC)
     session.commit()
+    kind = EventKind.HOST_APPROVED if body.result == "approved" else EventKind.HOST_REJECTED
+    publish_committed(bus, Event(uuid4(), kind, host_id, host.decided_at))
     response.headers["Location"] = f"/v1/host-verifications/{host.id}/decision"
     return VerificationDecision(
         host_id=host.id,

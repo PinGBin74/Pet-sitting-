@@ -42,8 +42,8 @@ class CreateBooking:
         bookings: BookingRepository,
         hosts: HostDirectory,
         pets: PetCatalog,
-        notifier: Notifier,
         clock: Clock,
+        notifier: Notifier | None = None,
     ) -> None:
         self._bookings = bookings
         self._hosts = hosts
@@ -52,7 +52,7 @@ class CreateBooking:
         self._clock = clock
 
     async def __call__(self, command: CreateBookingCommand) -> Booking:
-        """Create a booking in status `requested` and notify the host.
+        """Create a booking in status `requested` and record its event.
 
         Raises:
             InvalidStayPeriodError: check-out not after check-in (И-1).
@@ -89,7 +89,8 @@ class CreateBooking:
             now=self._clock.now(),
         )
         await self._bookings.add(booking)
-        for event in booking.pull_events():
-            if isinstance(event, BookingRequested):
-                await self._notifier.booking_requested(event)
+        if self._notifier is not None:
+            for event in booking.pull_events():
+                if isinstance(event, BookingRequested):
+                    await self._notifier.booking_requested(event)
         return booking

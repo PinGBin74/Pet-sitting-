@@ -4,7 +4,6 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-import structlog
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -149,16 +148,10 @@ class SystemClock:
 
 
 class DeferredNotifier:
-    """Log notifications after the enclosing transaction commits (C-06)."""
+    """Collect events for publication after the enclosing transaction commits."""
 
     def __init__(self) -> None:
         self.events: list[BookingRequested] = []
 
     async def booking_requested(self, event: BookingRequested) -> None:
         self.events.append(event)
-
-    def publish(self) -> None:
-        for event in self.events:
-            structlog.get_logger(__name__).info(
-                "booking.requested", booking_id=str(event.booking_id), host_id=str(event.host_id)
-            )
