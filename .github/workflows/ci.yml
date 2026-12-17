@@ -382,11 +382,12 @@ jobs:
         # Host network: the container reaches the service database on localhost:5432
         run: |
           # The same settings as api: migrations load the full configuration
-          cat > probe.env <<'ENV'
+          # Unquoted heredoc: the signing key is generated per run, never written down
+          cat > probe.env <<ENV
           DATABASE_URL=postgresql://booking:ci-only@localhost:5432/booking
           BROKER_URL=amqp://b:b@localhost:5672/
           CACHE_URL=redis://localhost:6379/0
-          JWT_SECRET=ci-only-not-a-secret-but-long-enough-0123
+          JWT_SECRET=$(openssl rand -hex 32)
           ENV
           docker run --rm --network host --env-file probe.env booking:ci alembic upgrade head
           docker run -d --name probe --network host --env-file probe.env booking:ci
