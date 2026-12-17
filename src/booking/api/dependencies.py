@@ -79,6 +79,11 @@ def publish_committed(bus: EventBus, event: Event) -> None:
         structlog.get_logger(__name__).warning(
             "event_publish_failed", event_id=str(event.id), event_kind=event.kind.value
         )
+    else:
+        # The same event_id appears in the worker's log: one event, end to end.
+        structlog.get_logger(__name__).info(
+            "event_published", event_id=str(event.id), event_kind=event.kind.value
+        )
 
 
 @contextmanager
