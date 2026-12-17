@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from booking.ports.event_bus import Event, EventKind, PermanentFailure, TemporaryFailure
 from booking.ports.processed_events import Claim, ProcessedEvents
-from booking.services.event_delivery import DeadLetter, EventDelivery, Retry
+from booking.services.event_delivery import AlreadyProcessed, DeadLetter, EventDelivery, Retry
 
 
 def test_duplicate_for_one_consumer_does_not_skip_the_other() -> None:
@@ -16,7 +16,7 @@ def test_duplicate_for_one_consumer_does_not_skip_the_other() -> None:
     mail, cache = Mock(), Mock()
 
     assert delivery.handle("mail", event, 1, mail) is None
-    assert delivery.handle("mail", event, 1, mail) is None
+    assert delivery.handle("mail", event, 1, mail) == AlreadyProcessed()
     assert delivery.handle("cache", event, 1, cache) is None
     mail.assert_called_once_with(event)
     cache.assert_called_once_with(event)
