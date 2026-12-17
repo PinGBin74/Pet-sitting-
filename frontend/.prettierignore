@@ -1,0 +1,7 @@
+dist/
+node_modules/
+playwright-report/
+test-results/
+src/api/schemas.js
+src/api/validators.js
+package-lock.json

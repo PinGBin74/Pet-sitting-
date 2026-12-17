@@ -13,6 +13,7 @@ from sqlalchemy.exc import DataError, OperationalError
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
+from booking.api.problems import problem_type
 from booking.domain.booking import errors
 
 ERROR_STATUS: dict[type[errors.BookingError], int] = {
@@ -23,6 +24,12 @@ ERROR_STATUS: dict[type[errors.BookingError], int] = {
     errors.HostNotFoundError: 404,
     errors.HostUnavailableError: 409,
     errors.BookingStateError: 409,
+}
+
+# Domain errors whose problem type differs from the default for their status
+ERROR_PROBLEM: dict[type[errors.BookingError], str] = {
+    errors.HostUnavailableError: "capacity-exceeded",
+    errors.BookingStateError: "booking-state",
 }
 
 # The database cannot be reached: refused, dropped or restarting connections. The
@@ -62,10 +69,11 @@ def problem_response(
     detail: str | None = None,
     headers: Mapping[str, str] | None = None,
     fields: list[dict[str, str]] | None = None,
+    problem: str | None = None,
 ) -> JSONResponse:
     title = HTTPStatus(status).phrase
     body: dict[str, Any] = {
-        "type": f"urn:pet-sitting:problem:{status}",
+        "type": problem_type(status, problem),
         "title": title,
         "status": status,
         "detail": detail if detail and status < 500 else title,
@@ -96,6 +104,7 @@ def install_error_handlers(app: FastAPI) -> None:
             request.state.request_id,
             detail=str(error.detail),
             headers=error.headers,
+            problem=getattr(error, "problem", None),
         )
 
     @app.exception_handler(RequestValidationError)
@@ -114,7 +123,9 @@ def install_error_handlers(app: FastAPI) -> None:
     async def domain_error(request: Request, error: errors.BookingError) -> JSONResponse:
         status = ERROR_STATUS.get(type(error), 500)
         detail = "Not Found" if status == 404 else str(error)
-        return problem_response(status, request.state.request_id, detail=detail)
+        return problem_response(
+            status, request.state.request_id, detail=detail, problem=ERROR_PROBLEM.get(type(error))
+        )
 
     async def database_unavailable(request: Request, error: Exception) -> JSONResponse:
         if not database_unreachable(error):

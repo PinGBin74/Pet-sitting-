@@ -306,7 +306,10 @@ def test_full_host_gives_409(context: dict[str, Any]) -> None:
         headers=context["headers"]["host_user"],
     )
     assert confirmed.status_code == 201
-    assert create(context, "another-booking").status_code == 409
+    full = create(context, "another-booking")
+    assert full.status_code == 409
+    # The client tells "no place" from "the booking changed" by type, not by text
+    assert full.json()["type"] == "https://petsitting.example/problems/capacity-exceeded"
 
 
 def test_capacity_and_cancellation_release(context: dict[str, Any]) -> None:
@@ -393,6 +396,7 @@ def test_contract_booking_fields_and_counterpart_are_returned(context: dict[str,
     assert "counterpart_contact" in body
     assert body["counterpart_contact"] is None
     assert isinstance(body["pet"]["weight_kg"], int | float)
+    assert body["host"]["district"] and body["host"]["display_name"] == "host_user"
     assert body["pet"]["vaccinated_on"] == str(date.today())
     location = response.headers["Location"]
     confirmed = context["client"].post(

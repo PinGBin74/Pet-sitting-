@@ -47,7 +47,9 @@ def test_host_about_and_public_own_views_follow_contract(catalog: tuple) -> None
     page_response = client.get("/v1/hosts", params=search_params())
     validate_response(page_response, "get", "/v1/hosts")
     page = page_response.json()
-    assert page == {"items": [public], "next_cursor": None}
+    # A search result is the public profile plus the places free for the stay
+    assert page == {"items": [public | {"free_places": 1}], "next_cursor": None}
+    assert public["display_name"]
 
 
 def test_host_search_requires_all_contract_filters(catalog: tuple) -> None:

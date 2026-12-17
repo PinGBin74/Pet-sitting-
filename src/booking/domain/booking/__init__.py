@@ -1,7 +1,7 @@
 """Booking context: the booking and its rules. Imports only the standard library."""
 
 from booking.domain.booking.booking import REQUEST_TTL, Booking, BookingStatus, Cancellation
-from booking.domain.booking.capacity import has_free_capacity
+from booking.domain.booking.capacity import free_places, has_free_capacity
 from booking.domain.booking.errors import (
     BookingError,
     BookingStateError,
@@ -44,5 +44,6 @@ __all__ = [
     "Species",
     "StayPeriod",
     "StayPhase",
+    "free_places",
     "has_free_capacity",
 ]

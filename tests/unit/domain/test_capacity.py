@@ -6,7 +6,7 @@ from time import perf_counter
 
 import pytest
 
-from booking.domain.booking import StayPeriod, has_free_capacity
+from booking.domain.booking import StayPeriod, free_places, has_free_capacity
 
 
 def period(check_in_day: int, check_out_day: int) -> StayPeriod:
@@ -15,6 +15,22 @@ def period(check_in_day: int, check_out_day: int) -> StayPeriod:
 
 def test_host_without_bookings_is_free() -> None:
     assert has_free_capacity(period(10, 14), capacity=1, confirmed=[])
+
+
+@pytest.mark.parametrize(
+    ("confirmed", "free"),
+    [
+        ([], 3),
+        ([period(10, 12)], 2),  # one stay on the first nights only
+        ([period(10, 12), period(12, 14)], 2),  # back to back: never two at once
+        ([period(9, 11), period(10, 13), period(12, 20)], 1),  # busiest night counts
+        ([period(1, 30)] * 4, 0),  # never below zero
+    ],
+)
+def test_free_places_is_capacity_less_the_busiest_night(
+    confirmed: list[StayPeriod], free: int
+) -> None:
+    assert free_places(period(10, 14), capacity=3, confirmed=confirmed) == free
 
 
 def test_one_busy_night_makes_host_unavailable() -> None:  # AC-04.3

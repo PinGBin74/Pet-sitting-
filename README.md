@@ -59,6 +59,29 @@ curl http://localhost:8080/health          # {"status":"ok"}
 cat seeds/*.sql | docker compose exec -T db psql -U petsitting -d petsitting
 ```
 
+### Клиентская часть (ЛР 8)
+
+Вместе с сервисом поднимается `frontend`: `http://localhost:3001`. Это `nginx` с собранным приложением на Vue; запросы к `/api/` он передаёт в `api`, поэтому cookie входа работает без настроек CORS. Решения — [ADR-0009](docs/adr/0009-frontend-stack.md), что клиент берёт из API — [`docs/api/consumer-expectations.md`](docs/api/consumer-expectations.md).
+
+Разработка с горячей перезагрузкой — Node.js 22, API запущен на `localhost:8080`:
+
+```bash
+cd frontend
+npm ci
+npm run dev                  # http://localhost:5173, /api проксируется на :8080
+npm run lint && npm test     # линтер и компонентные тесты
+npm run schemas              # после правки openapi.yaml: пересобрать схемы ответов
+```
+
+Проверки против поднятого окружения (`docker compose up -d` и данные из `seeds/`):
+
+```bash
+npx playwright install chromium
+npm run test:contract        # ожидания потребителя против настоящего API
+npm run test:e2e             # сквозной сценарий, двойное нажатие, сломанный контракт, отказ API
+npm run test:a11y            # axe-core, WCAG 2.1 A и AA, на всех экранах
+```
+
 В PowerShell: `Get-Content seeds\*.sql | docker compose exec -T db psql -U petsitting -d petsitting`.
 
 ### Локально, для разработки

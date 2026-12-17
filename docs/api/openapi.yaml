@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Передержка рядом — API
-  version: 0.10.0
+  version: 0.11.0
   description: |
     Сервис передержки питомцев у частных хостов: профили хостов, проверка
     модератором, карточки питомцев, брони, фотоотчёты и отзывы.
@@ -262,7 +262,7 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: { $ref: '#/components/schemas/HostPublic' }
+                    items: { $ref: '#/components/schemas/HostSearchItem' }
                   next_cursor: { $ref: '#/components/schemas/NextCursor' }
               example:
                 items:
@@ -274,6 +274,8 @@ paths:
                     photo_ids: [9d2f6c1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f]
                     rating: 4.8
                     reviews_count: 12
+                    display_name: Ольга
+                    free_places: 1
                 next_cursor: null
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -313,6 +315,7 @@ paths:
                     photo_ids: [9d2f6c1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f]
                     rating: 4.8
                     reviews_count: 12
+                    display_name: Ольга
                 own_rejected:
                   summary: Хост смотрит свой отклонённый профиль
                   value:
@@ -1138,6 +1141,10 @@ components:
         requested_at: '2026-12-04T09:00:00Z'
         expires_at: '2026-12-06T09:00:00Z'
         counterpart_contact: null
+        host:
+          display_name: Ольга
+          district: Центральный
+          price_per_night: 800
     BookingConfirmed:
       value:
         id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
@@ -1158,6 +1165,10 @@ components:
         counterpart_contact:
           display_name: Ольга
           email: olga@example.com
+        host:
+          display_name: Ольга
+          district: Центральный
+          price_per_night: 800
     BookingCancelled:
       value:
         id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
@@ -1176,6 +1187,10 @@ components:
         requested_at: '2026-12-04T09:00:00Z'
         expires_at: '2026-12-06T09:00:00Z'
         counterpart_contact: null
+        host:
+          display_name: Ольга
+          district: Центральный
+          price_per_night: 800
     Report:
       value:
         id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
@@ -1202,6 +1217,10 @@ components:
             requested_at: '2026-12-04T09:00:00Z'
             expires_at: '2026-12-06T09:00:00Z'
             counterpart_contact: null
+            host:
+              display_name: Ольга
+              district: Центральный
+              price_per_night: 800
         next_cursor: "fake_cursor_for_docs_only"
     ReportsPage:
       value:
@@ -1334,6 +1353,24 @@ components:
           maximum: 5
           description: Средняя оценка; `null`, пока отзывов нет
         reviews_count: { type: integer, minimum: 0 }
+        display_name:
+          type: string
+          description: |
+            Имя, под которым хост зарегистрирован; не контакт (NFR-02).
+            Добавлено по требованию потребителя — клиентской части (ЛР 8).
+
+    HostSearchItem:
+      description: Хост в результатах поиска — со свободными местами на запрошенный период
+      allOf:
+        - $ref: '#/components/schemas/HostPublic'
+        - type: object
+          properties:
+            free_places:
+              type: integer
+              minimum: 1
+              description: |
+                Сколько мест свободно в каждую ночь периода: вместимость минус
+                самая занятая ночь. Добавлено по требованию потребителя (ЛР 8).
 
     HostOwnView:
       type: object
@@ -1485,6 +1522,20 @@ components:
             - type: 'null'
             - $ref: '#/components/schemas/Contact'
           description: Контакты другой стороны — только после подтверждения
+        host:
+          $ref: '#/components/schemas/BookingHost'
+
+    BookingHost:
+      type: object
+      description: |
+        У кого живёт питомец — только открытые сведения из профиля хоста.
+        Добавлено по требованию потребителя (ЛР 8): без них список броней
+        требовал запроса профиля на каждую бронь.
+      required: [display_name, district, price_per_night]
+      properties:
+        display_name: { type: string }
+        district: { type: string }
+        price_per_night: { type: integer }
 
     Contact:
       type: object

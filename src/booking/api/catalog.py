@@ -24,11 +24,12 @@ from sqlalchemy.orm import Session
 from booking.api.auth import CurrentUser, current_user, optional_current_user
 from booking.api.dependencies import get_event_bus, get_hosts_cache, publish_committed
 from booking.api.pagination import decode_cursor, next_cursor
+from booking.api.problems import ProblemError
 from booking.config import Settings, get_settings
-from booking.domain.booking import StayPeriod, has_free_capacity
+from booking.domain.booking import StayPeriod, free_places
 from booking.ports.cache import Cache, CacheUnavailable
 from booking.ports.event_bus import Event, EventBus, EventKind
-from booking.storage import BookingRow, HostRow, PetRow, get_session
+from booking.storage import BookingRow, HostRow, PetRow, UserRow, get_session
 
 router = APIRouter(tags=["Catalog"])
 Database = Annotated[Session, Depends(get_session)]
@@ -109,6 +110,21 @@ class HostPublic(HostView):
 
     rating: float | None = None
     reviews_count: int = 0
+    # The name the host registered with; not a contact (NFR-02). Added for the
+    # client (ЛР 8): a notice signed by nobody is not one people trust.
+    display_name: str
+
+
+class HostSearchItem(HostPublic):
+    """A search result: places free on every night of the requested stay."""
+
+    free_places: int
+
+
+def public_host(host: HostRow, session: Session, **extra: object) -> dict[str, object]:
+    owner = session.get(UserRow, host.user_id)
+    assert owner is not None
+    return HostView.model_validate(host).model_dump() | {"display_name": owner.display_name} | extra
 
 
 class HostOwnView(HostView):
@@ -117,7 +133,7 @@ class HostOwnView(HostView):
 
 
 class HostPage(BaseModel):
-    items: list[HostPublic]
+    items: list[HostSearchItem]
     next_cursor: str | None
 
 
@@ -199,7 +215,7 @@ def create_host(
         session.commit()
     except IntegrityError:
         session.rollback()
-        raise HTTPException(409, "Host profile already exists") from None
+        raise ProblemError(409, "host-profile-exists", "Host profile already exists") from None
     session.refresh(host)
     response.headers["Location"] = f"/v1/hosts/{host.id}"
     return host
@@ -251,10 +267,14 @@ def list_hosts(
             )
         ).all()
         confirmed = [StayPeriod(b.check_in, b.check_out) for b in bookings]
-        if has_free_capacity(period, host.capacity, confirmed):
-            available.append(host)
+        free = free_places(period, host.capacity, confirmed)
+        if free > 0:
+            available.append((host, free))
     page = available[offset : offset + limit + 1]
-    items = [HostPublic.model_validate(h) for h in page[:limit]]
+    items = [
+        HostSearchItem.model_validate(public_host(host, session, free_places=free))
+        for host, free in page[:limit]
+    ]
     result = HostPage(
         items=items,
         next_cursor=next_cursor(offset, len(items), len(page) > limit, scope),
@@ -272,7 +292,7 @@ def get_host(host_id: UUID, user: OptionalUser, session: Database) -> HostPublic
         raise HTTPException(404, "Host not found")
     if user is not None and host.user_id == user.id:
         return HostOwnView.model_validate(host)
-    return HostPublic.model_validate(host)
+    return HostPublic.model_validate(public_host(host, session))
 
 
 @router.get(
@@ -324,7 +344,7 @@ def decide_verification(
     if host is None:
         raise HTTPException(404, "Host not found")
     if host.status != "pending":
-        raise HTTPException(409, "Verification already decided")
+        raise ProblemError(409, "already-decided", "Verification already decided")
     host.status = body.result
     host.rejection_reason = body.reason if body.result == "rejected" else None
     host.decided_at = datetime.now(UTC)
