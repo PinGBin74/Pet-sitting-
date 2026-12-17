@@ -5,6 +5,7 @@ on:
     branches: [main]
   push:
     branches: [main]
+    tags: ['v*']            # release tags: the version tag goes onto an already published image
 
 jobs:
   checks:
@@ -281,34 +282,222 @@ jobs:
             git /repo --no-banner --redact --verbose
 
   image:
-    name: Docker image builds
+    name: Build and scan the image
     runs-on: ubuntu-latest
+    services:
+      postgres:                             # the pool is created at startup
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: booking
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: booking
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U booking -d booking"
+          --health-interval 3s --health-timeout 3s --health-retries 10
+    outputs:
+      version: ${{ steps.version.outputs.tag }}
+      image_id: ${{ steps.inspect.outputs.id }}
+    env:
+      TRIVY_IMAGE: aquasec/trivy:0.53.0     # same version as in the local commands
+      IMAGE_SIZE_LIMIT_MB: 450              # regression guard: achieved 362 MB + ~25 %
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build image
-        run: docker build -t petsitting:ci .
+      - uses: docker/setup-buildx-action@v3
 
-      - name: No development tools in the image
+      - name: Derive the version
+        id: version
+        # One value for both the main tag and APP_VERSION: sha-<7 hex chars>
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: booking:ci
+          build-args: APP_VERSION=${{ steps.version.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.version.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Record the image ID
+        id: inspect
+        run: echo "id=$(docker image inspect booking:ci --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
+
+      - name: Scan for vulnerabilities
+        # A HIGH or CRITICAL finding not listed in .trivyignore fails the job;
+        # an entry past its exp: date counts again
         run: |
-          if docker run --rm petsitting:ci python -c "import pytest" 2>/dev/null; then
-            echo "::error::В образ попали инструменты разработки (pytest)"
-            exit 1
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD:/src:ro" -w /src \
+            "$TRIVY_IMAGE" image \
+              --severity HIGH,CRITICAL --exit-code 1 --timeout 15m \
+              --ignorefile .trivyignore --format table \
+              booking:ci
+
+      - name: No uv, pip and no development tools in the image
+        # apt of the base image is accepted on purpose (deployment-notes.md)
+        run: |
+          docker run --rm booking:ci sh -c '
+            for t in uv uvx pip pip3 ruff mypy pytest; do
+              if command -v "$t"; then echo "::error::$t must not be in the runtime image"; exit 1; fi
+            done'
+          if docker run --rm booking:ci python -c "import pytest" 2>/dev/null; then
+            echo "::error::pytest is importable in the runtime image"; exit 1
           fi
 
-      - name: Container answers /health
+      - name: Process runs as uid 10001
         run: |
-          docker run -d --name probe \
-            -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
-            -e BROKER_URL=amqp://b:b@localhost:5672/ \
-            -e CACHE_URL=redis://localhost:6379/0 \
-            -e CREATE_POOL_ON_STARTUP=false \
-            -p 8080:8080 petsitting:ci
-          for i in $(seq 1 20); do
-            curl -fsS http://localhost:8080/health && break || sleep 1
+          uid=$(docker run --rm booking:ci id -u)
+          [ "$uid" = "10001" ] || { echo "::error::The process runs as uid $uid"; exit 1; }
+
+      - name: Migrations are in the image
+        # Deployment runs `alembic upgrade head` from this image
+        run: |
+          docker run --rm booking:ci alembic heads
+          docker run --rm booking:ci sh -c 'ls migrations/versions/*.py >/dev/null'
+
+      - name: Version is baked in
+        run: |
+          v=$(docker run --rm booking:ci printenv APP_VERSION)
+          [ "$v" = "${{ steps.version.outputs.tag }}" ] || { echo "::error::APP_VERSION is $v"; exit 1; }
+
+      - name: Image size within the limit
+        run: |
+          bytes=$(docker image inspect booking:ci --format '{{.Size}}')
+          mb=$(( bytes / 1024 / 1024 ))
+          echo "Image size: ${mb} MB, limit ${IMAGE_SIZE_LIMIT_MB} MB"
+          [ "$mb" -le "$IMAGE_SIZE_LIMIT_MB" ] || { echo "::error::The image exceeds the limit"; exit 1; }
+
+      - name: Migrations apply and the container answers the liveness probe
+        # The database is real: the pool is created at startup, and a dummy address
+        # would stop the app. Broker, cache and mail get dummy values: api starts
+        # without them (lab 6A), and /health does not touch them.
+        # Host network: the container reaches the service database on localhost:5432
+        run: |
+          # The same settings as api: migrations load the full configuration
+          cat > probe.env <<'ENV'
+          DATABASE_URL=postgresql://booking:ci-only@localhost:5432/booking
+          BROKER_URL=amqp://b:b@localhost:5672/
+          CACHE_URL=redis://localhost:6379/0
+          JWT_SECRET=ci-only-not-a-secret-but-long-enough-0123
+          ENV
+          docker run --rm --network host --env-file probe.env booking:ci alembic upgrade head
+          docker run -d --name probe --network host --env-file probe.env booking:ci
+          for i in $(seq 1 30); do
+            curl -fsS localhost:8080/health && break || sleep 1
           done
-          curl -fsS http://localhost:8080/health
+          curl -fsS localhost:8080/health || { docker logs probe; exit 1; }
+          curl -fsS localhost:8080/version
+          for i in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' probe)" = healthy ] && break || sleep 1
+          done
+          docker inspect -f '{{.State.Health.Status}}' probe | grep -qx healthy \
+            || { echo "::error::The image HEALTHCHECK does not pass"; exit 1; }
           docker rm -f probe
+
+      - name: Save the checked image
+        # Publish loads exactly this image instead of rebuilding it
+        if: github.ref == 'refs/heads/main'
+        run: docker save booking:ci | gzip > booking-image.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: booking-image
+          path: booking-image.tar.gz
+          retention-days: 1
+
+  publish:
+    name: Publish to the registry
+    # Only after every check: the registry never gets an image that failed one
+    needs: [checks, backend, contract, security, image, decisions, diagrams, boundaries, language]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.image.outputs.version }}
+      CHECKED_ID: ${{ needs.image.outputs.image_id }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: booking-image
+
+      - name: Load the checked image
+        # No rebuild: the image that passed the checks is the one to push
+        run: |
+          docker load < booking-image.tar.gz
+          id=$(docker image inspect booking:ci --format '{{.Id}}')
+          [ "$id" = "$CHECKED_ID" ] || { echo "::error::Loaded image is not the checked one"; exit 1; }
+
+      - name: Log in to the registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag and push
+        id: push
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/booking"   # registry names are lowercase
+          tags="$VERSION latest"
+          for t in $tags; do
+            docker tag booking:ci "$image:$t"
+            docker push "$image:$t"
+          done
+          digest=$(docker image inspect "$image:$VERSION" --format '{{index .RepoDigests 0}}')
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+
+      - name: Record the digest
+        run: |
+          {
+            echo "### Образ выложен"
+            echo "- Метка для развёртывания: \`$VERSION\`"
+            echo "- Все метки: ${{ steps.push.outputs.tags }}"
+            echo "- Отпечаток: \`${{ steps.push.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Add the release tag to the published image
+    needs: [image]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.image.outputs.version }}   # sha-<7 hex chars> of the tagged commit
+    steps:
+      - name: Log in to the registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the published image, no rebuild
+        # The tagged commit must have been published from main: sha-... already exists.
+        # If it does not, pull fails and so does the job
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/booking"
+          docker pull "$image:$VERSION"
+          docker tag "$image:$VERSION" "$image:$GITHUB_REF_NAME"
+          docker push "$image:$GITHUB_REF_NAME"
+          {
+            echo "### Метка выпуска"
+            echo "- \`$GITHUB_REF_NAME\` → \`$VERSION\`"
+            echo "- Отпечаток: \`$(docker image inspect "$image:$VERSION" --format '{{index .RepoDigests 0}}')\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   decisions:
     name: Decision records are complete
