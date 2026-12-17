@@ -1,16 +1,21 @@
-.git
-.gitignore
-.github
-.venv
-__pycache__
-*.py[cod]
-.pytest_cache
-.ruff_cache
-.mypy_cache
-.coverage
-htmlcov
-.env
-docs
-tests
-*.md
+# Контекст сборки — только то, что копирует Dockerfile: pyproject.toml, uv.lock,
+# README.md (его требует описание пакета), src/, alembic.ini, migrations/.
+# Всё остальное исключено: меньше передаётся демону, секреты не попадут в образ,
+# правка документации или тестов не сбивает кеш слоёв.
+# migrations/ и alembic.ini НЕ исключать: развёртывание применяет миграции образом.
+
+# Сначала исключить всё, потом разрешить нужное
+*
+!pyproject.toml
+!uv.lock
 !README.md
+!src/
+!alembic.ini
+!migrations/
+
+# Внутри разрешённого — мусор, который не должен попасть даже случайно
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache

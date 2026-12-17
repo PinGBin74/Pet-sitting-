@@ -8,7 +8,11 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "argon2-cffi>=23.1",
-    "fastapi[standard]>=0.162.7",
+    # Not fastapi[standard]: it brings the CLI, cloud client, OpenTelemetry,
+    # Jinja and Sentry into the runtime image. Only what the service runs on.
+    "fastapi>=0.162.7",
+    "uvicorn[standard]>=0.38",
+    "email-validator>=2.3",
     "greenlet>=3.5.6",
     "psycopg[binary]>=3.2,<4",
     "pydantic-settings>=2.16.3",

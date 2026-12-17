@@ -40,6 +40,8 @@ services:
   worker:
     <<: *app
     command: ["python", "-m", "booking.workers"]
+    healthcheck:
+      disable: true        # the image's HEALTHCHECK probes HTTP; the worker serves none
     depends_on:
       migrate:
         condition: service_completed_successfully
