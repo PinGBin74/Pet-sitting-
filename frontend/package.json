@@ -1,0 +1,46 @@
+{
+  "name": "pet-sitting-frontend",
+  "private": true,
+  "version": "0.15.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "schemas": "node scripts/generate-schemas.js",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run tests/unit",
+    "test:contract": "vitest run tests/contract",
+    "test:e2e": "playwright test --project=e2e",
+    "test:a11y": "playwright test --project=a11y"
+  },
+  "dependencies": {
+    "@fontsource/golos-text": "^5.3.1",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "pinia": "^4.1.1",
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.2"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.66.0",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "@vue/test-utils": "^2.6.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-vue": "^10.13.0",
+    "globals": "^17.15.0",
+    "js-yaml": "^5.6.0",
+    "jsdom": "^31.3.0",
+    "prettier": "^3.10.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
