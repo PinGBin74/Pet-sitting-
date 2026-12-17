@@ -1,0 +1,27 @@
+flowchart TB
+    subgraph Client["Клиент"]
+        Browser["Браузер / API-клиент"]
+    end
+
+    subgraph Compose["Docker Compose (окружение)"]
+        api["api<br/>FastAPI (порт 8080)"]
+        worker["worker<br/>python -m booking.workers"]
+        migrate["migrate<br/>alembic upgrade head"]
+        db["db<br/>PostgreSQL 17"]
+        broker["broker<br/>RabbitMQ 4.1"]
+        cache["cache<br/>Valkey 8.1"]
+        mailpit["mailpit<br/>SMTP-заглушка (8025)"]
+    end
+
+    Browser -->|HTTP :8080| api
+    api -->|asyncpg| db
+    api -->|AMQP| broker
+    api -->|redis| cache
+    api -->|SMTP| mailpit
+    worker -->|asyncpg| db
+    worker -->|AMQP| broker
+    worker -->|redis| cache
+    worker -->|SMTP| mailpit
+    migrate -->|alembic| db
+    api -.->|depends_on: service_completed_successfully| migrate
+    worker -.->|depends_on: service_completed_successfully| migrate
