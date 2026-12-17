@@ -27,6 +27,7 @@ from booking.api.dependencies import (
     snapshot_json,
 )
 from booking.api.pagination import decode_cursor, next_cursor
+from booking.api.problems import ProblemError
 from booking.api.rate_limit import BOOKING_CREATE_LIMIT, rate_limit
 from booking.domain.booking import Booking, BookingStatus, HostUnavailableError, has_free_capacity
 from booking.ports.event_bus import Event, EventBus
@@ -85,6 +86,14 @@ class BookingPet(BaseModel):
     notes: str = ""
 
 
+class BookingHost(BaseModel):
+    """Who the pet stays with; public facts only, contacts stay in counterpart_contact."""
+
+    display_name: str
+    district: str
+    price_per_night: int
+
+
 class BookingResponse(BaseModel):
     id: str
     owner_id: str
@@ -96,6 +105,21 @@ class BookingResponse(BaseModel):
     requested_at: datetime
     expires_at: datetime
     counterpart_contact: dict[str, str] | None
+    # Added for the client (ЛР 8): a list of bookings without the host's name
+    # needs a request per booking to show whom the pet stays with.
+    host: BookingHost
+
+
+def host_summary(session: Session, host_id: str) -> dict[str, object]:
+    host = session.get(HostRow, host_id)
+    assert host
+    person = session.get(UserRow, host.user_id)
+    assert person
+    return {
+        "display_name": person.display_name,
+        "district": host.district,
+        "price_per_night": host.price_per_night,
+    }
 
 
 class BookingPage(BaseModel):
@@ -126,6 +150,7 @@ def representation(booking: Booking, session: Session, viewer: CurrentUser) -> B
         requested_at=booking.requested_at,
         expires_at=booking.expires_at,
         counterpart_contact=counterpart,
+        host=BookingHost.model_validate(host_summary(session, str(booking.host_id))),
     )
 
 
@@ -163,6 +188,8 @@ def create_booking(
             cached["counterpart_contact"] = (
                 old_contacts.get("host") if cached.get("status") == "confirmed" else None
             )
+        if "host" not in cached:
+            cached["host"] = host_summary(session, cached["host_id"])
         result = BookingResponse.model_validate(cached).model_dump(mode="json")
         return JSONResponse(result, status_code=200, headers={"Location": previous.location})
     session.scalar(select(HostRow).where(HostRow.id == str(body.host_id)).with_for_update())
@@ -323,7 +350,7 @@ def cancel_booking(
     booking = restore(row)
     repeated = booking.stored_status == BookingStatus.CANCELLED
     if not repeated and booking.period.check_in <= SystemClock().today():
-        raise HTTPException(409, "The stay has started; contact the host")
+        raise ProblemError(409, "booking-state", "The stay has started; contact the host")
     booking.cancel(by=UUID(user.id), now=SystemClock().now(), reason=body.reason if body else None)
     save_state(row, booking)
     result = representation(booking, session, user)

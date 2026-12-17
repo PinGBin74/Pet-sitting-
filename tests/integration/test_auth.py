@@ -119,6 +119,7 @@ def test_registration_password_boundary_duplicates_and_role_injection(
         },
     )
     assert response.status_code == 409
+    assert response.json()["type"] == "https://petsitting.example/problems/email-taken"
     for extra in ({"role": "moderator"}, {"owner_id": str(uuid4())}, {"password": "seven12"}):
         body = {"email": "other@example.com", "display_name": "Other", "password": PASSWORD}
         response = auth_client.post("/v1/users", json=body | extra)
@@ -135,6 +136,8 @@ def test_login_failure_has_same_message_for_unknown_email(auth_client: TestClien
     )
     assert wrong.status_code == unknown.status_code == 401
     assert wrong.json()["detail"] == unknown.json()["detail"]
+    assert wrong.json()["type"] == unknown.json()["type"]
+    assert wrong.json()["type"] == "https://petsitting.example/problems/invalid-credentials"
 
 
 def test_refresh_rotation_replay_and_logout(auth_client: TestClient) -> None:
@@ -152,6 +155,7 @@ def test_refresh_rotation_replay_and_logout(auth_client: TestClient) -> None:
         "/v1/auth/refresh", headers={"Cookie": f"refresh_token={old_refresh}"}
     )
     assert replay.status_code == 401
+    assert replay.json()["type"] == "https://petsitting.example/problems/invalid-refresh-token"
     logout = auth_client.post("/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
     assert logout.status_code == 204
     assert auth_client.post("/v1/auth/refresh").status_code == 401

@@ -19,6 +19,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from booking.api.problems import ProblemError
 from booking.security import (
     ACCESS_TTL,
     REFRESH_TTL,
@@ -78,8 +79,10 @@ class CurrentUser:
     role: str
 
 
-def unauthorized(detail: str = "Invalid access token") -> HTTPException:
-    return HTTPException(401, detail, headers={"WWW-Authenticate": "Bearer"})
+def unauthorized(
+    detail: str = "Invalid access token", problem: str = "unauthorized"
+) -> HTTPException:
+    return ProblemError(401, problem, detail, headers={"WWW-Authenticate": "Bearer"})
 
 
 def optional_current_user(
@@ -171,7 +174,7 @@ def register(body: Registration, response: Response, session: SessionDep) -> Use
         session.commit()
     except IntegrityError:
         session.rollback()
-        raise HTTPException(409, "Email already registered") from None
+        raise ProblemError(409, "email-taken", "Email already registered") from None
     response.headers["Location"] = f"/v1/users/{user.id}"
     return UserResponse(
         id=user.id, email=user.email, display_name=user.display_name, role=user.role
@@ -220,7 +223,7 @@ def token(body: Login, request: Request, response: Response, session: SessionDep
         select(UserRow).where(UserRow.email == str(body.email).lower()).with_for_update()
     )
     if not verify_password(body.password, user.password_hash if user else None):
-        raise unauthorized(_INVALID_CREDENTIALS)
+        raise unauthorized(_INVALID_CREDENTIALS, "invalid-credentials")
     assert user is not None
     return _issue_session(user, request, response, session)
 
@@ -229,16 +232,16 @@ def token(body: Login, request: Request, response: Response, session: SessionDep
 def refresh(request: Request, response: Response, session: SessionDep) -> TokenResponse:
     raw_refresh = request.cookies.get("refresh_token")
     if not raw_refresh or len(raw_refresh) > 256:
-        raise unauthorized("Invalid refresh token")
+        raise unauthorized("Invalid refresh token", "invalid-refresh-token")
     token_hash = hashlib.sha256(raw_refresh.encode()).hexdigest()
     stored = session.get(RefreshTokenRow, token_hash)
     if stored is None:
-        raise unauthorized("Invalid refresh token")
+        raise unauthorized("Invalid refresh token", "invalid-refresh-token")
     # Serialize session creation and logout per user so a concurrent refresh
     # cannot create a session after logout has revoked the previous sessions.
     user = session.scalar(select(UserRow).where(UserRow.id == stored.user_id).with_for_update())
     if user is None:
-        raise unauthorized("Invalid refresh token")
+        raise unauthorized("Invalid refresh token", "invalid-refresh-token")
     # A conditional update consumes a refresh token once, even across workers.
     user_id = session.scalar(
         update(RefreshTokenRow)
@@ -252,7 +255,7 @@ def refresh(request: Request, response: Response, session: SessionDep) -> TokenR
     )
     if user_id is None:
         session.rollback()
-        raise unauthorized("Invalid refresh token")
+        raise unauthorized("Invalid refresh token", "invalid-refresh-token")
     return _issue_session(user, request, response, session)
 
 
