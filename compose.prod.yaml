@@ -1,0 +1,106 @@
+name: petsitting
+
+# Standalone production configuration: docker compose -f compose.prod.yaml ...
+# IMAGE_TAG is the published immutable tag, for example sha-0123abc.
+# Passwords in connection URLs must contain only URL-safe characters.
+x-app: &app
+  image: ghcr.io/pingbin74/petsitting-booking:${IMAGE_TAG:?Set IMAGE_TAG to sha-xxxxxxx}
+  environment:
+    ENVIRONMENT: production
+    CORS_ALLOWED_ORIGINS: '["https://pet-sitting.ru"]'
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    PORT: 8080
+    JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+    DATABASE_URL: postgresql://petsitting:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/petsitting
+    BROKER_URL: amqp://petsitting:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@broker:5672/
+    CACHE_URL: redis://cache:6379/0
+    SMTP_HOST: ${SMTP_HOST:-localhost}
+    SMTP_PORT: ${SMTP_PORT:-25}
+
+services:
+  api:
+    <<: *app
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      broker:
+        condition: service_started
+      cache:
+        condition: service_started
+    restart: always
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "booking.workers"]
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+      broker:
+        condition: service_started
+      cache:
+        condition: service_started
+    stop_grace_period: 60s
+    restart: always
+
+  # Apply explicitly before starting api and worker:
+  # docker compose -f compose.prod.yaml run --rm --no-deps migrate
+  migrate:
+    <<: *app
+    profiles: [tools]
+    command: ["alembic", "upgrade", "head"]
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: petsitting
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: petsitting
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U petsitting -d petsitting"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: always
+
+  broker:
+    hostname: broker
+    image: rabbitmq:4.1-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: petsitting
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+    volumes:
+      - brokerdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: always
+
+  cache:
+    image: valkey/valkey:8.1-alpine
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes:
+      - cachedata:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: always
+
+volumes:
+  pgdata:
+  brokerdata:
+  cachedata:
