@@ -1,0 +1,52 @@
+name: Deploy Pet Sitting
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published image tag (sha-xxxxxxx)
+        type: string
+        required: true
+      migrate:
+        description: Apply migrations before starting the application
+        type: boolean
+        default: true
+
+permissions: {}
+concurrency:
+  group: petsitting-stand
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TAG: ${{ inputs.tag }}
+      MIGRATE: ${{ inputs.migrate }}
+    steps:
+      - name: Deploy over SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^sha-[0-9a-f]{7}$ && $MIGRATE =~ ^(true|false)$ ]]
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -f "$dir/key" "$dir/hosts"; rmdir "$dir"' EXIT
+          printf '%s\n' "$KEY" > "$dir/key"
+          unset KEY
+          echo "[$SSH_HOST]:$SSH_PORT ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA5JE9pRD2yZpOdY8v82DmfWMQs2tlPxLsbJDkoipy1u" > "$dir/hosts"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+            -o UserKnownHostsFile="$dir/hosts" -i "$dir/key" -p "$SSH_PORT" \
+            "$SSH_USER@$SSH_HOST" "sudo -n /usr/local/sbin/petsitting-deploy $TAG $MIGRATE"
+      - name: Verify the public version
+        env:
+          STAND_URL: ${{ secrets.STAND_URL }}
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 4 --max-time 10 "${STAND_URL%/}/version" |
+            jq -e --arg tag "$TAG" '.version == $tag and .environment == "production"'
