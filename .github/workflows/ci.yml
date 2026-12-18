@@ -548,7 +548,7 @@ jobs:
       - name: Tag and push
         id: push
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}/booking"   # registry names are lowercase
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/petsitting-booking"
           tags="$VERSION latest"
           for t in $tags; do
             docker tag booking:ci "$image:$t"
@@ -589,7 +589,7 @@ jobs:
         # The tagged commit must have been published from main: sha-... already exists.
         # If it does not, pull fails and so does the job
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}/booking"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/petsitting-booking"
           docker pull "$image:$VERSION"
           docker tag "$image:$VERSION" "$image:$GITHUB_REF_NAME"
           docker push "$image:$GITHUB_REF_NAME"
